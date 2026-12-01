@@ -122,6 +122,91 @@ index 9f64ed1..f371de5 100644
  };
  
  void mGUIInit(struct mGUIRunner*, const char* port);
+diff --git a/src/gba/savedata.c b/src/gba/savedata.c
+index fdafa5b..ffa7212 100644
+--- a/src/gba/savedata.c
++++ b/src/gba/savedata.c
+@@ -264,6 +264,18 @@ void GBASavedataForceType(struct GBASavedata* savedata, enum GBASavedataType typ
+ 	mCALLBACKS_INVOKE(savedata->p, memoryBlocksChanged);
+ }
+ 
++// Growing a file leaves whatever was on the SD card in the new part, so the blank
++// save has to reach the file right away instead of at the first save or on exit.
++static void _fillBlank(struct GBASavedata* savedata, off_t end, size_t size) {
++	if (!savedata->data || end < 0 || (size_t) end >= size) {
++		return;
++	}
++	memset(&savedata->data[end], 0xFF, size - end);
++	if (savedata->vf && (savedata->mapMode & MAP_WRITE)) {
++		savedata->vf->sync(savedata->vf, savedata->data, size);
++	}
++}
++
+ void GBASavedataInitFlash(struct GBASavedata* savedata) {
+ 	if (savedata->type == GBA_SAVEDATA_AUTODETECT) {
+ 		savedata->type = GBA_SAVEDATA_FLASH512;
+@@ -289,9 +301,7 @@ void GBASavedataInitFlash(struct GBASavedata* savedata) {
+ 	}
+ 
+ 	savedata->currentBank = savedata->data;
+-	if (end < GBA_SIZE_FLASH512) {
+-		memset(&savedata->data[end], 0xFF, flashSize - end);
+-	}
++	_fillBlank(savedata, end, flashSize);
+ 
+ 	mCALLBACKS_INVOKE(savedata->p, memoryBlocksChanged);
+ }
+@@ -318,9 +328,7 @@ void GBASavedataInitEEPROM(struct GBASavedata* savedata) {
+ 		}
+ 		savedata->data = savedata->vf->map(savedata->vf, eepromSize, savedata->mapMode);
+ 	}
+-	if (end < GBA_SIZE_EEPROM512) {
+-		memset(&savedata->data[end], 0xFF, GBA_SIZE_EEPROM512 - end);
+-	}
++	_fillBlank(savedata, end, eepromSize);
+ 	mCALLBACKS_INVOKE(savedata->p, memoryBlocksChanged);
+ }
+ 
+@@ -343,9 +351,7 @@ void GBASavedataInitSRAM(struct GBASavedata* savedata) {
+ 		savedata->data = savedata->vf->map(savedata->vf, GBA_SIZE_SRAM, savedata->mapMode);
+ 	}
+ 
+-	if (end < GBA_SIZE_SRAM) {
+-		memset(&savedata->data[end], 0xFF, GBA_SIZE_SRAM - end);
+-	}
++	_fillBlank(savedata, end, GBA_SIZE_SRAM);
+ 	mCALLBACKS_INVOKE(savedata->p, memoryBlocksChanged);
+ }
+ 
+@@ -368,9 +374,7 @@ void GBASavedataInitSRAM512(struct GBASavedata* savedata) {
+ 		savedata->data = savedata->vf->map(savedata->vf, GBA_SIZE_SRAM512, savedata->mapMode);
+ 	}
+ 
+-	if (end < GBA_SIZE_SRAM512) {
+-		memset(&savedata->data[end], 0xFF, GBA_SIZE_SRAM512 - end);
+-	}
++	_fillBlank(savedata, end, GBA_SIZE_SRAM512);
+ 	mCALLBACKS_INVOKE(savedata->p, memoryBlocksChanged);
+ }
+ 
+@@ -497,7 +501,7 @@ static void _ensureEeprom(struct GBASavedata* savedata, uint32_t size) {
+ 	if (savedata->vf->size(savedata->vf) < GBA_SIZE_EEPROM) {
+ 		savedata->vf->truncate(savedata->vf, GBA_SIZE_EEPROM);
+ 		savedata->data = savedata->vf->map(savedata->vf, GBA_SIZE_EEPROM, savedata->mapMode);
+-		memset(&savedata->data[GBA_SIZE_EEPROM512], 0xFF, GBA_SIZE_EEPROM - GBA_SIZE_EEPROM512);
++		_fillBlank(savedata, GBA_SIZE_EEPROM512, GBA_SIZE_EEPROM);
+ 	} else {
+ 		savedata->data = savedata->vf->map(savedata->vf, GBA_SIZE_EEPROM, savedata->mapMode);
+ 	}
+@@ -766,7 +770,7 @@ void _flashSwitchBank(struct GBASavedata* savedata, int bank) {
+ 			if (savedata->vf->size(savedata->vf) < GBA_SIZE_FLASH1M) {
+ 				savedata->vf->truncate(savedata->vf, GBA_SIZE_FLASH1M);
+ 				savedata->data = savedata->vf->map(savedata->vf, GBA_SIZE_FLASH1M, MAP_WRITE);
+-				memset(&savedata->data[GBA_SIZE_FLASH512], 0xFF, GBA_SIZE_FLASH512);
++				_fillBlank(savedata, GBA_SIZE_FLASH512, GBA_SIZE_FLASH1M);
+ 			} else {
+ 				savedata->data = savedata->vf->map(savedata->vf, GBA_SIZE_FLASH1M, MAP_WRITE);
+ 			}
 diff --git a/src/platform/3ds/CMakeLists.txt b/src/platform/3ds/CMakeLists.txt
 index a52c5e8..7406b41 100644
 --- a/src/platform/3ds/CMakeLists.txt

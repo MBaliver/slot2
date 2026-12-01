@@ -51,7 +51,7 @@ VC Injector takes a Game Boy Advance backup and builds a **`.cia`** with its own
 There are two ways to use it. The [**web version**](https://mbaliver.github.io/vc-injector/) needs no installation: it identifies the ROM, finds the artwork and builds the `.cia` inside the browser. The **Linux app** does the same and also installs on the 3DS over Wi-Fi through [3dsDL](https://github.com/ankushKun/3dsDL). **No games are included, and your ROMs are never uploaded: they only go to your 3DS.**
 
 > [!IMPORTANT]
-> **Early version: tested in the Azahar emulator, not yet on a real console.** The 3D banner has never been shown by a real HOME Menu. Install one title first, and build with **Flat** banner if it misbehaves.
+> **Known freeze on real hardware.** The first title tried on a real console started and played, then froze it completely, and the console had to be powered off by force. The cause is still unknown. Until it is found, expect freezes, save inside the game often and try one title first. The 3D banner has not been ruled out: the **Flat** banner avoids it. Everything else was tested only in the Azahar emulator.
 
 ---
 

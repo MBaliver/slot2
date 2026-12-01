@@ -51,7 +51,7 @@ O VC Injector pega um backup de Game Boy Advance e gera um **`.cia`** com ícone
 Há dois jeitos de usar. A [**versão web**](https://mbaliver.github.io/vc-injector/) não precisa de instalação: identifica a ROM, encontra as artes e gera o `.cia` dentro do navegador. O **app para Linux** faz o mesmo e também instala no 3DS por Wi-Fi com o [3dsDL](https://github.com/ankushKun/3dsDL). **Nenhum jogo é incluído, e suas ROMs nunca são enviadas a um servidor: só vão para o seu 3DS.**
 
 > [!IMPORTANT]
-> **Versão inicial: testada no emulador Azahar, ainda não em um console real.** O banner 3D nunca foi exibido por um Menu HOME de verdade. Instale primeiro um título só e use o banner **Flat** se algo der errado.
+> **Travamento conhecido em console real.** O primeiro título testado em um console real abriu e rodou, mas depois travou tudo, e foi preciso desligar o console à força. A causa ainda é desconhecida. Até ela ser encontrada, conte com travamentos, salve dentro do jogo com frequência e teste primeiro um título só. O banner 3D não foi descartado: o banner **Flat** evita esse risco. Todo o resto foi testado apenas no emulador Azahar.
 
 ---
 
