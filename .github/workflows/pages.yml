@@ -1,0 +1,72 @@
+name: Web page
+
+# Builds everything the page serves from source, tests it and deploys it to
+# GitHub Pages. While the repository is private it builds but does not deploy.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 3 * *"   # fresh game data every month
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    container: devkitpro/devkitarm:20260610@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: command -v python3 >/dev/null || (apt-get update && apt-get install -y --no-install-recommends python3)
+      - run: emulator/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime
+          path: |
+            injector/runtime/vc.elf
+            injector/runtime/cia.rsf
+            injector/runtime/bios.wav
+            injector/runtime/banner.cgfx
+          if-no-files-found: error
+
+  site:
+    needs: emulator
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runtime
+          path: injector/runtime
+      - run: tools/fetch-3ds-tools.sh
+      - run: tools/build-wasm.sh
+      - run: tools/build-site.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: node --test web/tests/core.test.mjs
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  deploy:
+    needs: site
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

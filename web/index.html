@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; worker-src 'self'; img-src 'self' blob: https://raw.githubusercontent.com; connect-src 'self' https://raw.githubusercontent.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>VC Injector</title>
+<meta name="description" content="Turns Game Boy Advance backups into New 3DS HOME Menu titles, in the browser.">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header><h1>VC Injector</h1><button class="pill" id="consoleButton">3DS address</button></header>
+<main>
+<aside>
+  <label class="drop"><input type="file" id="files" multiple accept=".gba,.agb,.zip"><b>Add ROMs</b><span>Drop .gba or .zip files here</span></label>
+  <div id="list"></div>
+  <button class="btn" id="all" hidden>Build all</button>
+</aside>
+<div>
+  <div class="card empty" id="empty"><h2>Add a GBA backup to begin</h2><p class="hint">Each ROM becomes its own title on the New 3DS HOME Menu, with icon, banner and settings. Everything is built in this browser: ROMs are not uploaded.</p></div>
+  <div class="stack" id="editor" hidden>
+    <div class="top">
+      <div class="console" aria-label="HOME Menu preview">
+        <div class="screen"><img id="banner" alt="Banner preview"></div>
+        <div class="screen2"><div class="slot"><img id="icon" alt="Icon preview"></div><p><b id="pTitle"></b><small id="pPublisher"></small></p></div>
+      </div>
+      <div class="card">
+        <p class="note" id="note"></p>
+        <div class="fields">
+          <label class="f wide">Title<input id="title" maxlength="63"></label>
+          <label class="f">Publisher<input id="publisher" maxlength="63"></label>
+          <label class="f">Release year<input id="year" maxlength="4" inputmode="numeric"></label>
+        </div>
+      </div>
+    </div>
+    <section class="card">
+      <div class="row bar"><h2>Artwork</h2>
+        <div class="row"><div class="seg" role="group" aria-label="Artwork for"><button data-use="icon">Icon</button><button data-use="banner">Banner</button></div>
+        <button class="btn" id="searchButton">Search other games</button></div></div>
+      <div class="row gap" id="styles"><span class="hint">Banner style</span><div class="seg" role="group" aria-label="Banner style"><button data-style="3d">3D console</button><button data-style="flat">Flat</button></div></div>
+      <div class="arts" id="arts"></div>
+      <div class="sliders" id="sliders">
+        <label>Zoom <input type="range" id="zoom" min="1" max="3" step=".05"></label>
+        <label>Horizontal <input type="range" id="focusX" min="0" max="1" step=".02"></label>
+        <label>Vertical <input type="range" id="focusY" min="0" max="1" step=".02"></label>
+        <label id="spineLabel"><input type="checkbox" id="spine"> Keep the box spine</label>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Settings</h2>
+      <p class="hint tight">How the game starts. They can be changed later on the Touch Screen.</p>
+      <div class="fields" id="settings"></div>
+    </section>
+    <section class="card">
+      <h2>Saves</h2>
+      <div class="fields">
+        <label class="f">Save file name<input id="saveName" maxlength="100"></label>
+        <label class="f">Save type<select id="saveType"></select></label>
+      </div>
+      <p class="hint gap">Kept in /mGBA/forwarders on the SD card. A different name makes a separate title with its own saves. Title ID <span id="titleId"></span>. ROM CRC <span id="crc"></span>.</p>
+      <button class="btn gap" id="remove">Remove from list</button>
+    </section>
+  </div>
+</div>
+</main>
+<div class="about alone" id="about">
+  <p>Artwork is loaded from <a href="https://github.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance">libretro-thumbnails</a> on GitHub, so GitHub sees which pictures are asked for. Nothing else leaves this browser.</p>
+  <p>Game data from <a href="https://github.com/libretro/libretro-database">libretro-database</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>), reduced to the fields used here. <a href="https://github.com/MBaliver/vc-injector">Source code</a> and <a href="licenses/THIRD_PARTY.md">licenses</a>. Not affiliated with Nintendo.</p>
+</div>
+<footer id="footer" hidden><div>
+  <div class="state" id="state" role="status"><p></p><progress hidden></progress></div>
+  <a class="btn" id="open3ds" target="_blank" rel="noopener noreferrer">Open 3dsDL</a>
+  <a class="btn" id="save" hidden>Download again</a>
+  <button class="btn go" id="build">Build .CIA</button>
+</div></footer>
+<dialog id="consoleDialog"><h2>Nintendo 3DS</h2><p class="hint">Open 3dsDL on the console and type the address it shows. The .CIA you built can be sent from its page.</p>
+  <form id="consoleForm"><input id="host" aria-label="3DS address" placeholder="3ds.local" autocomplete="off" autocapitalize="off" spellcheck="false"><p class="hint" id="hostError" role="alert"></p>
+  <div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn go">Save</button></div></form></dialog>
+<dialog id="searchDialog"><h2>Artwork from another game</h2><input id="query" aria-label="Game name" placeholder="Game name" autocomplete="off"><div id="found"></div>
+  <div class="row"><button type="button" class="btn" data-close>Close</button></div></dialog>
+</body>
+</html>
