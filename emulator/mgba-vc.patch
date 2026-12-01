@@ -1,0 +1,2953 @@
+diff --git a/src/feature/gui/gui-runner.c b/src/feature/gui/gui-runner.c
+index c119e22..e658409 100644
+--- a/src/feature/gui/gui-runner.c
++++ b/src/feature/gui/gui-runner.c
+@@ -504,6 +504,7 @@ void mGUIRun(struct mGUIRunner* runner, const char* path) {
+ 	mLOG(GUI_RUNNER, INFO, "Game starting");
+ 	runner->fps = 0;
+ 	bool fastForward = false;
++	bool overlayMuted = false;
+ 	while (running) {
+ 		mCircleBufferClear(&runner->fpsBuffer);
+ 		runner->totalDelta = 0;
+@@ -568,16 +569,44 @@ void mGUIRun(struct mGUIRunner* runner, const char* path) {
+ 					}
+ 				}
+ 			}
++			int speed = 1;
++			if (runner->overlayInput) {
++				int command = runner->overlayInput(runner, &speed);
++				if (command == mGUI_OVERLAY_PAUSE) {
++					break;
++				}
++				if (speed < 1) {
++					speed = 1;
++				}
++				bool wantMute = speed > 1;
++				if (wantMute != overlayMuted && !mute) {
++					overlayMuted = wantMute;
++					mCoreConfigSetUIntValue(&runner->core->config, "mute", overlayMuted);
++					runner->core->reloadConfigOption(runner->core, "mute", NULL);
++				}
++			}
+ 			uint16_t keys = runner->pollGameInput(runner);
+ 			if (runner->prepareForFrame) {
+ 				runner->prepareForFrame(runner);
+ 			}
+ 			runner->core->setKeys(runner->core, keys);
++			int extraFrame;
++			for (extraFrame = 1; extraFrame < speed; ++extraFrame) {
++				runner->core->runFrame(runner->core);
++			}
+ 			runner->core->runFrame(runner->core);
+ 			if (runner->drawFrame) {
+ 				runner->params.drawStart();
+ 				runner->drawFrame(runner, false);
+-				if (showOSD || drawFps) {
++				if (runner->drawOverlay) {
++					if (runner->params.guiPrepare) {
++						runner->params.guiPrepare();
++					}
++					runner->drawOverlay(runner);
++					if (runner->params.guiFinish) {
++						runner->params.guiFinish();
++					}
++				} else if (showOSD || drawFps) {
+ 					if (runner->params.guiPrepare) {
+ 						runner->params.guiPrepare();
+ 					}
+@@ -645,11 +674,25 @@ void mGUIRun(struct mGUIRunner* runner, const char* path) {
+ 			runner->setFrameLimiter(runner, true);
+ 		}
+ 
++		if (overlayMuted) {
++			overlayMuted = false;
++			mCoreConfigSetUIntValue(&runner->core->config, "mute", mute);
++			runner->core->reloadConfigOption(runner->core, "mute", NULL);
++		}
++
+ 		GUIInvalidateKeys(&runner->params);
+ 		uint32_t keys = 0xFFFFFFFF; // Huge hack to avoid an extra variable!
+-		struct GUIMenuItem* item;
+-		enum GUIMenuExitReason reason = GUIShowMenu(&runner->params, &pauseMenu, &item);
+-		if (reason == GUI_MENU_EXIT_ACCEPT && item->data.type == GUI_VARIANT_UNSIGNED) {
++		struct GUIMenuItem* item = NULL;
++		enum GUIMenuExitReason reason = GUI_MENU_EXIT_CANCEL;
++		if (runner->showPauseMenu) {
++			if (runner->showPauseMenu(runner) == mGUI_PAUSE_EXIT) {
++				running = false;
++				keys = 0;
++			}
++		} else {
++			reason = GUIShowMenu(&runner->params, &pauseMenu, &item);
++		}
++		if (reason == GUI_MENU_EXIT_ACCEPT && item && item->data.type == GUI_VARIANT_UNSIGNED) {
+ 			switch (item->data.v.u & RUNNER_COMMAND_MASK) {
+ 			case RUNNER_EXIT:
+ 				running = false;
+diff --git a/src/feature/gui/gui-runner.h b/src/feature/gui/gui-runner.h
+index 9f64ed1..f371de5 100644
+--- a/src/feature/gui/gui-runner.h
++++ b/src/feature/gui/gui-runner.h
+@@ -27,6 +27,16 @@ enum mGUIInput {
+ 	mGUI_INPUT_MUTE_TOGGLE,
+ };
+ 
++enum mGUIOverlayCommand {
++	mGUI_OVERLAY_NONE = 0,
++	mGUI_OVERLAY_PAUSE,
++};
++
++enum mGUIPauseResult {
++	mGUI_PAUSE_CONTINUE = 0,
++	mGUI_PAUSE_EXIT,
++};
++
+ struct mGUIBackground {
+ 	struct GUIBackground d;
+ 	struct mGUIRunner* p;
+@@ -94,6 +104,15 @@ struct mGUIRunner {
+ 	void (*setFrameLimiter)(struct mGUIRunner*, bool limit);
+ 	uint16_t (*pollGameInput)(struct mGUIRunner*);
+ 	bool (*running)(struct mGUIRunner*);
++
++	// Optional custom UI hooks (used by the 3DS single-game forwarder UI).
++	// overlayInput runs once per displayed frame; it may set *speed to run several
++	// emulated frames per displayed frame and returns an mGUIOverlayCommand.
++	int (*overlayInput)(struct mGUIRunner*, int* speed);
++	// drawOverlay replaces the default OSD and is called after drawFrame.
++	void (*drawOverlay)(struct mGUIRunner*);
++	// showPauseMenu replaces the default pause menu; returns an mGUIPauseResult.
++	int (*showPauseMenu)(struct mGUIRunner*);
+ };
+ 
+ void mGUIInit(struct mGUIRunner*, const char* port);
+diff --git a/src/platform/3ds/CMakeLists.txt b/src/platform/3ds/CMakeLists.txt
+index a52c5e8..7406b41 100644
+--- a/src/platform/3ds/CMakeLists.txt
++++ b/src/platform/3ds/CMakeLists.txt
+@@ -45,7 +45,12 @@ list(APPEND GUI_SRC
+ 
+ 	${CMAKE_CURRENT_SOURCE_DIR}/gui-font.c
+ 	${CMAKE_CURRENT_SOURCE_DIR}/ctr-gpu.c
+-	${CMAKE_CURRENT_SOURCE_DIR}/ctr-gpu.h)
++	${CMAKE_CURRENT_SOURCE_DIR}/ctr-gpu.h
++	${CMAKE_CURRENT_SOURCE_DIR}/vc-ui.c
++	${CMAKE_CURRENT_SOURCE_DIR}/vc-ui.h
++	${CMAKE_CURRENT_SOURCE_DIR}/vc-icons.h
++	${CMAKE_CURRENT_SOURCE_DIR}/devcmd.c
++	${CMAKE_CURRENT_SOURCE_DIR}/devcmd.h)
+ 
+ set_source_files_properties(
+ 	${CMAKE_CURRENT_BINARY_DIR}/icons.c
+diff --git a/src/platform/3ds/ctr-gpu.c b/src/platform/3ds/ctr-gpu.c
+index d153f84..ee3e02d 100644
+--- a/src/platform/3ds/ctr-gpu.c
++++ b/src/platform/3ds/ctr-gpu.c
+@@ -18,10 +18,10 @@
+ #include "uishader.shbin.h"
+ 
+ struct ctrUIVertex {
+-	short x, y;
+-	short w, h;
+-	short u, v;
+-	short uw, vh;
++	float x, y;
++	float w, h;
++	float u, v;
++	float uw, vh;
+ 	u32 abgr;
+ 	float rotate[2];
+ };
+@@ -75,8 +75,8 @@ bool ctrInitGpu(void) {
+ 
+ 	C3D_AttrInfo* attrInfo = C3D_GetAttrInfo();
+ 	AttrInfo_Init(attrInfo);
+-	AttrInfo_AddLoader(attrInfo, 0, GPU_SHORT, 4); // in_pos
+-	AttrInfo_AddLoader(attrInfo, 1, GPU_SHORT, 4); // in_tc0
++	AttrInfo_AddLoader(attrInfo, 0, GPU_FLOAT, 4); // in_pos
++	AttrInfo_AddLoader(attrInfo, 1, GPU_FLOAT, 4); // in_tc0
+ 	AttrInfo_AddLoader(attrInfo, 2, GPU_UNSIGNED_BYTE, 4); // in_col
+ 	AttrInfo_AddLoader(attrInfo, 3, GPU_FLOAT, 2); // in_rot
+ 
+@@ -181,7 +181,7 @@ void ctrTextureBias(u32 color) {
+ 	C3D_TexEnvColor(env, color);
+ }
+ 
+-void ctrAddRectEx(u32 color, s16 x, s16 y, s16 w, s16 h, s16 u, s16 v, s16 uw, s16 vh, float rotate) {
++static void _addRect(u32 color, float x, float y, float w, float h, float u, float v, float uw, float vh, float rotate) {
+ 	if (x >= 400 && w >= 0) {
+ 		return;
+ 	}
+@@ -209,6 +209,14 @@ void ctrAddRectEx(u32 color, s16 x, s16 y, s16 w, s16 h, s16 u, s16 v, s16 uw, s
+ 	++ctrNumVerts;
+ }
+ 
++void ctrAddRectEx(u32 color, s16 x, s16 y, s16 w, s16 h, s16 u, s16 v, s16 uw, s16 vh, float rotate) {
++	_addRect(color, x, y, w, h, u, v, uw, vh, rotate);
++}
++
++void ctrAddRectF(u32 color, float x, float y, float w, float h, float u, float v, float uw, float vh) {
++	_addRect(color, x, y, w, h, u, v, uw, vh, 0);
++}
++
+ void ctrAddRect(u32 color, s16 x, s16 y, s16 u, s16 v, s16 w, s16 h) {
+ 	ctrAddRectEx(color, x, y, w, h, u, v, w, h, 0);
+ }
+diff --git a/src/platform/3ds/ctr-gpu.h b/src/platform/3ds/ctr-gpu.h
+index b271636..4a4abf8 100644
+--- a/src/platform/3ds/ctr-gpu.h
++++ b/src/platform/3ds/ctr-gpu.h
+@@ -20,6 +20,7 @@ void ctrActivateTexture(const C3D_Tex* texture);
+ void ctrTextureMultiply(void);
+ void ctrTextureBias(u32 color);
+ void ctrAddRectEx(u32 color, s16 x, s16 y, s16 w, s16 h, s16 u, s16 v, s16 uw, s16 vh, float rotate);
++void ctrAddRectF(u32 color, float x, float y, float w, float h, float u, float v, float uw, float vh);
+ void ctrAddRect(u32 color, s16 x, s16 y, s16 u, s16 v, s16 w, s16 h);
+ void ctrFlushBatch(void);
+ void ctrStartFrame(void);
+diff --git a/src/platform/3ds/devcmd.c b/src/platform/3ds/devcmd.c
+new file mode 100644
+index 0000000..7aec5fc
+--- /dev/null
++++ b/src/platform/3ds/devcmd.c
+@@ -0,0 +1,522 @@
++// From NFSU2-3DSUI (https://github.com/MBaliver/NFSU2-3DSUI), under the GNU GPL v3.
++// PORT: the development command file -- see devcmd.h.
++#include "devcmd.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <strings.h>
++#include <sys/stat.h>
++
++#define DEVCMD_FILE     "sdmc:/mgba/vc_cmd.txt"
++#define DEVCMD_DONE     "sdmc:/mgba/vc_cmd_done.txt"
++#define DEVCMD_SHOT_DIR "sdmc:/mgba/vc_shots"
++#define DEVCMD_POLL_MS  250
++#define DEVCMD_MAX_OPS  256
++
++typedef enum {
++	OP_KEYS,    // keys held for `frames`
++	OP_TOUCH,   // touch from (x1,y1) to (x2,y2) over `frames`
++	OP_STICK,   // Circle Pad at (x1,y1) for `frames`
++	OP_CSTICK,  // C-Stick at (x1,y1) for `frames`
++	OP_WAIT,    // `ms` with nothing pressed
++	OP_SHOT,
++	OP_LOG,
++	OP_TEXT,   // the next keyboard's text
++	OP_DBG,    // a debug tools item (main.c's dbgTools)
++} OpKind;
++
++typedef struct {
++	OpKind kind;
++	u32 keys;
++	int x1, y1, x2, y2;
++	int frames;
++	u32 ms;
++	char text[64];
++} Op;
++
++static bool s_on;
++static void (*s_log)(const char*);
++static Op s_ops[DEVCMD_MAX_OPS];
++static int s_opCount, s_opIdx;
++static int s_opFrame;         // frames into the current op
++static u64 s_opStartMs;       // OP_WAIT's start
++static int s_gapFrames;       // released frames between two inputs
++static u64 s_nextPollMs, s_scriptStartMs;
++static char s_errors[512];
++static char s_text[64];
++static bool s_textSet;
++static char s_dbg[32];
++static bool s_dbgSet;
++
++// The debug tools' combo and grab (devcmd.h).
++static bool s_toolsOn;
++static bool s_combo;          // pressed this scan, not taken yet
++static bool s_grab;
++static bool s_grabRelease;    // let go of: off once nothing is held
++static u32 s_rawDown, s_rawHeld;
++static bool s_rawTouch;
++static touchPosition s_rawTouchPos;
++// devcmd_press: a press made for the game.
++static u32 s_synthKeys;
++static int s_synthFrames;
++
++// This scan's injection.
++static bool s_inj;
++static u32 s_held, s_heldWas, s_down, s_up;
++static bool s_touch;
++static touchPosition s_touchPos;
++static bool s_stick, s_cstick;
++static circlePosition s_stickPos, s_cstickPos;
++
++static void logf_(const char* fmt, const char* a) {
++	if (!s_log)
++		return;
++	char b[160];
++	snprintf(b, sizeof(b), fmt, a);
++	s_log(b);
++}
++
++void devcmd_init(bool enabled, void (*log)(const char*)) {
++	s_on = enabled;
++	s_log = log;
++	if (s_on) {
++		remove(DEVCMD_FILE);   // a stale script from a past run
++		mkdir(DEVCMD_SHOT_DIR, 0777);
++		logf_("devcmd: on, polling %s", DEVCMD_FILE);
++	}
++}
++
++bool devcmd_enabled(void) { return s_on; }
++// The grab counts: worldSimPad's own read of the pad must stand down too.
++bool devcmd_active(void) { return s_inj || s_grab; }
++
++static u32 keyByName(const char* n) {
++	static const struct { const char* n; u32 k; } kKeys[] = {
++		{ "A", KEY_A }, { "B", KEY_B }, { "X", KEY_X }, { "Y", KEY_Y },
++		{ "L", KEY_L }, { "R", KEY_R }, { "ZL", KEY_ZL }, { "ZR", KEY_ZR },
++		{ "CLEFT", KEY_CSTICK_LEFT }, { "CRIGHT", KEY_CSTICK_RIGHT },
++		{ "START", KEY_START }, { "SELECT", KEY_SELECT },
++		{ "UP", KEY_DUP }, { "DOWN", KEY_DDOWN }, { "LEFT", KEY_DLEFT }, { "RIGHT", KEY_DRIGHT },
++	};
++	for (size_t i = 0; i < sizeof(kKeys) / sizeof(kKeys[0]); i++)
++		if (strcasecmp(n, kKeys[i].n) == 0)
++			return kKeys[i].k;
++	return 0;
++}
++
++static u32 parseKeys(char* s) {
++	u32 k = 0;
++	for (char* t = strtok(s, "+"); t; t = strtok(NULL, "+")) {
++		const u32 one = keyByName(t);
++		if (!one)
++			return 0;
++		k |= one;
++	}
++	return k;
++}
++
++static void addError(int line, const char* what) {
++	const size_t n = strlen(s_errors);
++	snprintf(s_errors + n, sizeof(s_errors) - n, "line %d: %s\n", line, what);
++}
++
++static bool parseLine(char* line, int lineNo, Op* op) {
++	char* hash = strchr(line, '#');
++	if (hash)
++		*hash = '\0';
++	char cmd[16] = "", a[64] = "";
++	int n[5] = { 0 };
++	if (sscanf(line, "%15s", cmd) != 1)
++		return false;   // blank
++	memset(op, 0, sizeof(*op));
++	const char* rest = line + strspn(line, " \t");
++	rest += strlen(cmd);
++	rest += strspn(rest, " \t");
++	if (strcasecmp(cmd, "press") == 0 || strcasecmp(cmd, "hold") == 0) {
++		const int got = sscanf(rest, "%63s %d", a, &n[0]);
++		op->kind = OP_KEYS;
++		op->keys = got >= 1 ? parseKeys(a) : 0;
++		op->frames = got >= 2 ? n[0] : 6;
++		if (!op->keys || op->frames <= 0) {
++			addError(lineNo, "bad keys or frames");
++			return false;
++		}
++	} else if (strcasecmp(cmd, "tap") == 0) {
++		const int got = sscanf(rest, "%d %d %d", &n[0], &n[1], &n[2]);
++		if (got < 2) {
++			addError(lineNo, "tap x y [frames]");
++			return false;
++		}
++		op->kind = OP_TOUCH;
++		op->x1 = op->x2 = n[0];
++		op->y1 = op->y2 = n[1];
++		op->frames = got >= 3 ? n[2] : 6;
++	} else if (strcasecmp(cmd, "drag") == 0) {
++		const int got = sscanf(rest, "%d %d %d %d %d", &n[0], &n[1], &n[2], &n[3], &n[4]);
++		if (got < 4) {
++			addError(lineNo, "drag x1 y1 x2 y2 [frames]");
++			return false;
++		}
++		op->kind = OP_TOUCH;
++		op->x1 = n[0]; op->y1 = n[1]; op->x2 = n[2]; op->y2 = n[3];
++		op->frames = got >= 5 ? n[4] : 20;
++	} else if (strcasecmp(cmd, "stick") == 0 || strcasecmp(cmd, "cstick") == 0) {
++		if (sscanf(rest, "%d %d %d", &n[0], &n[1], &n[2]) < 3) {
++			addError(lineNo, "stick dx dy frames");
++			return false;
++		}
++		op->kind = cmd[0] == 'c' || cmd[0] == 'C' ? OP_CSTICK : OP_STICK;
++		op->x1 = n[0]; op->y1 = n[1]; op->frames = n[2];
++	} else if (strcasecmp(cmd, "wait") == 0) {
++		if (sscanf(rest, "%d", &n[0]) < 1 || n[0] < 0) {
++			addError(lineNo, "wait ms");
++			return false;
++		}
++		op->kind = OP_WAIT;
++		op->ms = (u32)n[0];
++	} else if (strcasecmp(cmd, "dbg") == 0) {
++		if (sscanf(rest, "%31s", op->text) != 1) {
++			addError(lineNo, "dbg ID");
++			return false;
++		}
++		op->kind = OP_DBG;
++	} else if (strcasecmp(cmd, "shot") == 0 || strcasecmp(cmd, "log") == 0 ||
++			strcasecmp(cmd, "text") == 0) {
++		op->kind = (cmd[0] == 's' || cmd[0] == 'S') ? OP_SHOT : (cmd[0] == 't' || cmd[0] == 'T') ? OP_TEXT : OP_LOG;
++		snprintf(op->text, sizeof(op->text), "%s", rest);
++		// trailing whitespace / CR
++		for (int i = (int)strlen(op->text) - 1; i >= 0 && (u8)op->text[i] <= ' '; i--)
++			op->text[i] = '\0';
++		if (op->kind == OP_SHOT) {
++			if (!op->text[0])
++				snprintf(op->text, sizeof(op->text), "shot");
++			for (char* c = op->text; *c; c++)
++				if (*c == '/' || *c == '\\' || *c == ' ' || *c == ':')
++					*c = '_';
++		}
++	} else {
++		addError(lineNo, "unknown command");
++		return false;
++	}
++	return true;
++}
++
++static void loadScript(void) {
++	FILE* f = fopen(DEVCMD_FILE, "r");
++	if (!f)
++		return;
++	s_opCount = s_opIdx = 0;
++	s_opFrame = 0;
++	s_gapFrames = 0;
++	s_errors[0] = '\0';
++	char line[160];
++	int lineNo = 0;
++	while (fgets(line, sizeof(line), f) && s_opCount < DEVCMD_MAX_OPS) {
++		lineNo++;
++		if (parseLine(line, lineNo, &s_ops[s_opCount]))
++			s_opCount++;
++	}
++	fclose(f);
++	remove(DEVCMD_FILE);
++	remove(DEVCMD_DONE);
++	s_scriptStartMs = osGetTime();
++	char b[64];
++	snprintf(b, sizeof(b), "%d", s_opCount);
++	logf_("devcmd: script with %s commands", b);
++}
++
++static void writeDone(void) {
++	FILE* f = fopen(DEVCMD_DONE, "w");
++	if (!f)
++		return;
++	fprintf(f, "done %d %llu\n%s", s_opCount,
++		(unsigned long long)(osGetTime() - s_scriptStartMs), s_errors);
++	fclose(f);
++	s_opCount = s_opIdx = 0;
++}
++
++// The screen as its framebuffer holds it, written as a 24-bit BMP. The
++// framebuffer is the panel's portrait layout: `fw` (240) across, `fh` (400 or
++// 320) down, column 0 the screen's bottom row.
++static bool shotScreen(gfxScreen_t screen, const char* path) {
++	u16 fw = 0, fh = 0;
++	const u8* fb = gfxGetFramebuffer(screen, GFX_LEFT, &fw, &fh);
++	if (!fb || !fw || !fh)
++		return false;
++	const GSPGPU_FramebufferFormat fmt = gfxGetScreenFormat(screen);
++	const int bpp = fmt == GSP_RGBA8_OES ? 4 : fmt == GSP_BGR8_OES ? 3 : 2;
++	const int W = fh, H = fw;   // landscape
++	const int rowBytes = (W * 3 + 3) & ~3;
++	u8* row = (u8*)calloc(1, rowBytes);
++	FILE* f = fopen(path, "wb");
++	if (!row || !f) {
++		free(row);
++		if (f)
++			fclose(f);
++		return false;
++	}
++	const u32 dataSize = (u32)rowBytes * (u32)H;
++	u8 hdr[54] = { 'B', 'M' };
++	#define PUT32(o, v) do { hdr[o] = (u8)(v); hdr[o + 1] = (u8)((v) >> 8); \
++		hdr[o + 2] = (u8)((v) >> 16); hdr[o + 3] = (u8)((v) >> 24); } while (0)
++	PUT32(2, 54 + dataSize);
++	PUT32(10, 54);
++	PUT32(14, 40);
++	PUT32(18, (u32)W);
++	PUT32(22, (u32)H);   // positive: bottom-up rows
++	hdr[26] = 1;
++	hdr[28] = 24;
++	PUT32(34, dataSize);
++	#undef PUT32
++	fwrite(hdr, 1, sizeof(hdr), f);
++	// BMP row r (bottom-up) is screen row H-1-r, which is framebuffer column r.
++	for (int r = 0; r < H; r++) {
++		for (int x = 0; x < W; x++) {
++			const u8* p = fb + ((size_t)x * fw + (size_t)r) * bpp;
++			u8 R, G, B;
++			if (fmt == GSP_RGBA8_OES) {
++				B = p[1]; G = p[2]; R = p[3];
++			} else if (fmt == GSP_BGR8_OES) {
++				B = p[0]; G = p[1]; R = p[2];
++			} else {
++				const u16 v = (u16)(p[0] | (p[1] << 8));
++				if (fmt == GSP_RGB565_OES) {
++					R = (u8)((v >> 11) << 3); G = (u8)(((v >> 5) & 63) << 2); B = (u8)((v & 31) << 3);
++				} else if (fmt == GSP_RGB5_A1_OES) {
++					R = (u8)((v >> 11) << 3); G = (u8)(((v >> 6) & 31) << 3); B = (u8)(((v >> 1) & 31) << 3);
++				} else {   // RGBA4
++					R = (u8)((v >> 12) << 4); G = (u8)(((v >> 8) & 15) << 4); B = (u8)(((v >> 4) & 15) << 4);
++				}
++			}
++			row[x * 3] = B;
++			row[x * 3 + 1] = G;
++			row[x * 3 + 2] = R;
++		}
++		fwrite(row, 1, rowBytes, f);
++	}
++	fclose(f);
++	free(row);
++	return true;
++}
++
++static void takeShot(const char* name) {
++	char p[160];
++	snprintf(p, sizeof(p), DEVCMD_SHOT_DIR "/%s_top.bmp", name);
++	const bool a = shotScreen(GFX_TOP, p);
++	snprintf(p, sizeof(p), DEVCMD_SHOT_DIR "/%s_bottom.bmp", name);
++	const bool b = shotScreen(GFX_BOTTOM, p);
++	logf_(a && b ? "devcmd: shot %s" : "devcmd: shot %s FAILED", name);
++}
++
++// One frame of the script: runs instant ops, sets this frame's injection.
++static void step(void) {
++	s_held = 0;
++	s_touch = s_stick = s_cstick = false;
++	if (s_gapFrames > 0) {
++		s_gapFrames--;
++		return;
++	}
++	while (s_opIdx < s_opCount) {
++		Op* op = &s_ops[s_opIdx];
++		if (op->kind == OP_SHOT) {
++			takeShot(op->text);
++			s_opIdx++;
++			continue;
++		}
++		if (op->kind == OP_TEXT) {
++			snprintf(s_text, sizeof(s_text), "%s", op->text);
++			s_textSet = true;
++			logf_("devcmd: next keyboard -> %s", op->text);
++			s_opIdx++;
++			continue;
++		}
++		if (op->kind == OP_LOG) {
++			logf_("devcmd: %s", op->text);
++			s_opIdx++;
++			continue;
++		}
++		if (op->kind == OP_DBG) {
++			if (s_dbgSet)
++				return;   // the last one is not taken yet: one a scan
++			snprintf(s_dbg, sizeof(s_dbg), "%s", op->text);
++			s_dbgSet = true;
++			logf_("devcmd: dbg %s", op->text);
++			s_opIdx++;
++			continue;
++		}
++		if (op->kind == OP_WAIT) {
++			if (s_opFrame == 0)
++				s_opStartMs = osGetTime();
++			s_opFrame++;
++			if (osGetTime() - s_opStartMs >= op->ms) {
++				s_opIdx++;
++				s_opFrame = 0;
++				continue;
++			}
++			return;
++		}
++		// A held input: this frame's part of it.
++		const float t = op->frames > 1 ? (float)s_opFrame / (float)(op->frames - 1) : 1.0f;
++		switch (op->kind) {
++		case OP_KEYS:
++			s_held = op->keys;
++			break;
++		case OP_TOUCH:
++			s_touch = true;
++			s_held = KEY_TOUCH;
++			s_touchPos.px = (u16)(op->x1 + (op->x2 - op->x1) * t + 0.5f);
++			s_touchPos.py = (u16)(op->y1 + (op->y2 - op->y1) * t + 0.5f);
++			break;
++		case OP_STICK:
++			s_stick = true;
++			s_stickPos.dx = (s16)op->x1;
++			s_stickPos.dy = (s16)op->y1;
++			break;
++		case OP_CSTICK:
++			s_cstick = true;
++			s_cstickPos.dx = (s16)op->x1;
++			s_cstickPos.dy = (s16)op->y1;
++			break;
++		default:
++			break;
++		}
++		if (++s_opFrame >= op->frames) {
++			s_opIdx++;
++			s_opFrame = 0;
++			s_gapFrames = 2;   // let go before the next input
++		}
++		return;
++	}
++}
++
++void devcmd_hidScanInput(void) {
++	hidScanInput();
++	if (!s_on && !s_toolsOn)
++		return;
++	const u64 now = osGetTime();
++	if (s_on && s_opCount == 0 && now >= s_nextPollMs) {
++		s_nextPollMs = now + DEVCMD_POLL_MS;
++		struct stat st;
++		if (stat(DEVCMD_FILE, &st) == 0)
++			loadScript();
++	}
++	if (s_opCount > 0) {
++		step();
++		if (s_opIdx >= s_opCount && s_gapFrames == 0)
++			writeDone();
++	} else {
++		s_held = 0;
++		s_touch = s_stick = s_cstick = false;
++	}
++	// The tools' press for the game, once they have let go of the pad.
++	if (s_synthFrames > 0 && !s_grab) {
++		s_held |= s_synthKeys;
++		s_synthFrames--;
++	}
++	s_down = s_held & ~s_heldWas;
++	s_up = s_heldWas & ~s_held;
++	s_heldWas = s_held;
++	s_inj = s_held || s_touch || s_stick || s_cstick || s_up;
++
++	// What the tools read: the console's and the file's, grabbed or not.
++	s_rawHeld = hidKeysHeld() | s_held;
++	s_rawDown = hidKeysDown() | s_down;
++	s_rawTouch = s_touch || (hidKeysHeld() & KEY_TOUCH) != 0;
++	if (s_touch)
++		s_rawTouchPos = s_touchPos;
++	else if (s_rawTouch)
++		hidTouchRead(&s_rawTouchPos);
++	if (s_toolsOn && (s_rawDown & KEY_SELECT) && (s_rawHeld & (KEY_L | KEY_R)) == (KEY_L | KEY_R)) {
++		s_combo = true;
++		s_grab = true;   // from this scan: the game never sees the SELECT
++		s_grabRelease = false;
++	}
++	if (s_grab && s_grabRelease && !s_rawHeld && !s_rawTouch) {
++		s_grab = false;
++		s_grabRelease = false;
++	}
++}
++
++bool devcmd_take_text(char* out, size_t cap) {
++	if (!s_on || !s_textSet)
++		return false;
++	snprintf(out, cap, "%s", s_text);
++	s_textSet = false;
++	return true;
++}
++
++bool devcmd_take_dbg(char* out, size_t cap) {
++	if (!s_dbgSet)
++		return false;
++	snprintf(out, cap, "%s", s_dbg);
++	s_dbgSet = false;
++	return true;
++}
++
++void devcmd_tools_enable(bool on) {
++	s_toolsOn = on;
++	if (on)
++		logf_("devcmd: debug tools %s", "on (L + R + SELECT)");
++}
++
++bool devcmd_take_combo(void) {
++	const bool c = s_combo;
++	s_combo = false;
++	return c;
++}
++
++void devcmd_grab(bool on) {
++	if (on) {
++		s_grab = true;
++		s_grabRelease = false;
++	} else if (s_grab) {
++		s_grabRelease = true;
++	}
++}
++
++bool devcmd_grabbed(void) { return s_grab; }
++u32 devcmd_raw_down(void) { return s_rawDown; }
++u32 devcmd_raw_held(void) { return s_rawHeld; }
++
++bool devcmd_raw_touch(touchPosition* pos) {
++	if (s_rawTouch && pos)
++		*pos = s_rawTouchPos;
++	return s_rawTouch;
++}
++
++void devcmd_press(u32 keys, int frames) {
++	s_synthKeys = keys;
++	s_synthFrames = frames;
++}
++
++u32 devcmd_hidKeysDown(void) { return s_grab ? 0 : hidKeysDown() | s_down; }
++u32 devcmd_hidKeysHeld(void) { return s_grab ? 0 : hidKeysHeld() | s_held; }
++u32 devcmd_hidKeysUp(void) { return s_grab ? 0 : hidKeysUp() | s_up; }
++
++void devcmd_hidTouchRead(touchPosition* pos) {
++	if (s_grab)
++		pos->px = pos->py = 0;
++	else if (s_touch)
++		*pos = s_touchPos;
++	else
++		hidTouchRead(pos);
++}
++
++void devcmd_hidCircleRead(circlePosition* pos) {
++	if (s_grab)
++		pos->dx = pos->dy = 0;
++	else if (s_stick)
++		*pos = s_stickPos;
++	else
++		hidCircleRead(pos);
++}
++
++void devcmd_hidCstickRead(circlePosition* pos) {
++	if (s_grab)
++		pos->dx = pos->dy = 0;
++	else if (s_cstick)
++		*pos = s_cstickPos;
++	else
++		hidCstickRead(pos);
++}
+diff --git a/src/platform/3ds/devcmd.h b/src/platform/3ds/devcmd.h
+new file mode 100644
+index 0000000..2aaf594
+--- /dev/null
++++ b/src/platform/3ds/devcmd.h
+@@ -0,0 +1,99 @@
++#pragma once
++// From NFSU2-3DSUI (https://github.com/MBaliver/NFSU2-3DSUI), under the GNU GPL v3.
++
++// Development aid from the NFSU2-3DS port (off unless sdmc:/mgba/vc_devcmd exists): a
++// command file the game polls while it runs, so the PC can drive it --
++// press buttons, tap and drag the touch screen, move the sticks -- and take
++// screenshots of both screens, without anyone at the console. Meant for
++// Azahar, whose SD card is a plain folder on the PC, but it works the same on
++// hardware over FTP or 3dsDL.
++//
++// The game checks for sdmc:/mgba/vc_cmd.txt about four times a second while no
++// script is running. It reads the file, deletes it and runs its lines in
++// order, one input step per hidScanInput() (one frame). When the last line is
++// done it writes sdmc:/mgba/vc_cmd_done.txt ("done <lines> <ms>" plus a line
++// for each it could not read), so the PC knows when to look.
++//
++// One command a line; '#' starts a comment. Frames are scans (the game's
++// frame rate), waits are milliseconds.
++//
++//   press KEY[+KEY..] [frames]   held that long (default 6), then let go
++//   hold  KEY[+KEY..] frames     the same, for a long hold
++//   tap   x y [frames]           a touch at (x, y), 0..319 x 0..239 (default 6)
++//   drag  x1 y1 x2 y2 [frames]   a touch moved in a straight line (default 20)
++//   stick dx dy frames           the Circle Pad (-156..156 each way)
++//   cstick dx dy frames          the C-Stick (New 3DS)
++//   wait  ms                     nothing pressed for that long
++//   shot  name                   sdmc:/mgba/vc_shots/<name>_top.bmp and
++//                                <name>_bottom.bmp, as the screens show them
++//                                (the back buffer: one frame old)
++//   log   text                   a line in the debug log
++//   text  string                 the next system keyboard (a profile's name)
++//                                takes this instead of opening
++//   dbg   ID                     runs the debug tools' item ID (main.c's
++//                                dbgTools: race, shop, showcase, challenge,
++//                                failed, uniques, gps, gpsinfo, help, open,
++//                                close) as if picked from its menu; the log
++//                                says what it did. One a scan: a second waits
++//
++// KEY names: A B X Y L R ZL ZR START SELECT UP DOWN LEFT RIGHT.
++//
++// The debug tools' grab (devcmd_tools_enable): L + R held and SELECT pressed
++// opens main.c's debug tools menu on the lower screen, anywhere. While it is
++// up the game's reads see no buttons, touch or sticks -- the menu reads them
++// through devcmd_raw_*() -- and the grab outlasts the menu until every button
++// and the touch are let go, so the press that picked an item never reaches
++// the game. It works with or without the command file.
++//
++// main.c routes its hid* calls through here (DEVCMD_WRAP_HID); with the
++// commands off the wrappers return libctru's own reads unchanged.
++
++#include <3ds.h>
++#include <stdbool.h>
++#include <stddef.h>
++
++void devcmd_init(bool enabled, void (*log)(const char*));
++bool devcmd_enabled(void);
++// Injecting this frame: main.c's own direct pad read (worldSimPad) stands
++// down so the injected buttons and stick are what the sim sees.
++bool devcmd_active(void);
++// The pending `text`, taken (true) once; false with none.
++bool devcmd_take_text(char* out, size_t cap);
++// The pending `dbg` item's ID, taken (true) once; false with none.
++bool devcmd_take_dbg(char* out, size_t cap);
++
++// The debug tools (see above). `on` lets the combo open them.
++void devcmd_tools_enable(bool on);
++// The combo was pressed this scan (taken once).
++bool devcmd_take_combo(void);
++// The grab on (the menu up) or off; off holds until everything is let go.
++void devcmd_grab(bool on);
++bool devcmd_grabbed(void);
++// What was pressed this scan, the console's and the command file's together,
++// grabbed or not. `touch` is false with nothing touching.
++u32  devcmd_raw_down(void);
++u32  devcmd_raw_held(void);
++bool devcmd_raw_touch(touchPosition* pos);
++// A press made for the game once the grab is off: `keys` held `frames` scans
++// (a screen's help is ZL: the tools press it rather than reach into the
++// frontend's dialog).
++void devcmd_press(u32 keys, int frames);
++
++void devcmd_hidScanInput(void);
++u32  devcmd_hidKeysDown(void);
++u32  devcmd_hidKeysHeld(void);
++u32  devcmd_hidKeysUp(void);
++void devcmd_hidTouchRead(touchPosition* pos);
++void devcmd_hidCircleRead(circlePosition* pos);
++void devcmd_hidCstickRead(circlePosition* pos);
++
++#ifdef DEVCMD_WRAP_HID
++#define hidScanInput  devcmd_hidScanInput
++#define hidKeysDown   devcmd_hidKeysDown
++#define hidKeysHeld   devcmd_hidKeysHeld
++#define hidKeysUp     devcmd_hidKeysUp
++#define hidTouchRead  devcmd_hidTouchRead
++#define hidCircleRead devcmd_hidCircleRead
++#undef  hidCstickRead   // libctru's irrst.h: an alias of irrstCstickRead
++#define hidCstickRead devcmd_hidCstickRead
++#endif
+diff --git a/src/platform/3ds/main.c b/src/platform/3ds/main.c
+index ac63846..8ca8950 100644
+--- a/src/platform/3ds/main.c
++++ b/src/platform/3ds/main.c
+@@ -25,8 +25,12 @@
+ #include <mgba-util/platform/3ds/3ds-vfs.h>
+ #include <mgba-util/threading.h>
+ #include "ctr-gpu.h"
++#include "vc-ui.h"
+ 
+ #include <3ds.h>
++#include <unistd.h>
++#define DEVCMD_WRAP_HID
++#include "devcmd.h"
+ #include <3ds/gpu/gx.h>
+ 
+ mLOG_DECLARE_CATEGORY(GUI_3DS);
+@@ -108,6 +112,7 @@ static bool interframeBlending = false;
+ static bool sgbCrop = false;
+ 
+ static bool core2;
++static bool vcMode = false;
+ 
+ static bool _initGpu(void) {
+ 	if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE)) {
+@@ -315,6 +320,9 @@ static void _setup(struct mGUIRunner* runner) {
+ 	frameLimiter = true;
+ 
+ 	runner->core->setAudioBufferSize(runner->core, AUDIO_SAMPLES);
++	if (vcMode) {
++		vcGameLoaded(runner);
++	}
+ }
+ 
+ static void _gameLoaded(struct mGUIRunner* runner) {
+@@ -399,6 +407,18 @@ static void _gameLoaded(struct mGUIRunner* runner) {
+ 	if (mCoreConfigGetIntValue(&runner->config, "sgb.borderCrop", &fakeBool)) {
+ 		sgbCrop = fakeBool;
+ 	}
++	if (vcMode) {
++		vcGameLoaded(runner);
++	}
++}
++
++static void _vcApplyVideo(unsigned screenSize, unsigned filter, bool ghosting) {
++	static const enum ScreenMode modes[] = { SM_PA_TOP, SM_AF_TOP, SM_SF_TOP };
++	screenMode = modes[screenSize % 3];
++	filterMode = filter ? FM_LINEAR_1x : FM_LINEAR_3x;
++	C3D_TexSetFilter(&upscaleBufferTex, GPU_LINEAR, GPU_LINEAR);
++	darkenMode = DM_NATIVE;
++	interframeBlending = ghosting;
+ }
+ 
+ static void _gameUnloaded(struct mGUIRunner* runner) {
+@@ -644,6 +664,9 @@ static uint16_t _pollGameInput(struct mGUIRunner* runner) {
+ 
+ 	hidScanInput();
+ 	uint32_t activeKeys = hidKeysHeld();
++	if (vcMode) {
++		activeKeys = vcFilterKeys(activeKeys);
++	}
+ 	uint16_t keys = mInputMapKeyBits(&runner->core->inputMap, _3DS_INPUT, activeKeys, 0);
+ 	keys |= (activeKeys >> 24) & 0xF0;
+ 	return keys;
+@@ -878,10 +901,16 @@ int main(int argc, char* argv[]) {
+ 
+ 	gfxInit(GSP_BGR8_OES, GSP_BGR8_OES, true);
+ 
++	bool forwarder = false;
++	if (R_SUCCEEDED(romfsInit())) {
++		forwarder = access("romfs:/filename", F_OK) == 0;
++		romfsExit();
++	}
++
+ 	u8 model = 0;
+ 	cfguInit();
+ 	CFGU_GetSystemModel(&model);
+-	if (model != CFG_MODEL_2DS) {
++	if (model != CFG_MODEL_2DS && !forwarder) {
+ 		gfxSetWide(true);
+ 	}
+ 	cfguExit();
+@@ -1099,6 +1128,13 @@ int main(int argc, char* argv[]) {
+ 		}
+ 	}
+ 
++	if (useRomfs) {
++		struct VCHost host = {
++			.applyVideo = _vcApplyVideo,
++		};
++		vcMode = vcInit(&runner, &host);
++	}
++
+ 	if (initialPath[0] == '/' || useRomfs) {
+ 		mGUILoadInputMaps(&runner);
+ 		mGUIRun(&runner, initialPath);
+@@ -1108,6 +1144,9 @@ int main(int argc, char* argv[]) {
+ 
+ 	mGUIDeinit(&runner);
+ 
++	if (vcMode) {
++		vcDeinit();
++	}
+ 	if (useRomfs) {
+ 		romfsExit();
+ 	}
+diff --git a/src/platform/3ds/vc-icons.h b/src/platform/3ds/vc-icons.h
+new file mode 100644
+index 0000000..11e0f80
+--- /dev/null
++++ b/src/platform/3ds/vc-icons.h
+@@ -0,0 +1,43 @@
++// Generated by tools/make-icons.py: alpha masks. Some icons are from Lucide
++// (lucide.dev), ISC License, Copyright (c) Lucide Contributors, portions
++// MIT, Copyright (c) Cole Bemis (Feather).
++#define ICON_BIG 30
++#define ICON_SIZE 20
++
++enum Icon {
++	ICON_RESUME,
++	ICON_CREATE,
++	ICON_RESET,
++	ICON_SLOTS,
++	ICON_OPTIONS,
++	ICON_FF,
++	ICON_DELETE,
++	ICON_HOME,
++	ICON_BIG_MAX,
++	ICON_LEFT = ICON_BIG_MAX,
++	ICON_RIGHT,
++	ICON_MAX
++};
++
++static const unsigned char _iconsBig[8][900] = {
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15,44,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,34,224,255,84,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,34,225,255,255,85,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,31,222,255,255,137,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,31,222,255,255,137,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,31,222,255,255,137,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,31,222,255,255,137,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,29,250,255,255,255,255,255,255,255,255,255,255,255,255,255,246,219,154,60,0,0,0,0,0,0,0,0,0,0,0,80,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,176,18,0,0,0,0,0,0,0,0,0,0,172,255,255,241,152,136,136,136,136,136,136,136,136,136,140,177,246,255,255,217,22,0,0,0,0,0,0,0,0,0,0,129,255,255,226,35,0,0,0,0,0,0,0,0,0,0,23,168,255,255,194,2,0,0,0,0,0,0,0,0,0,0,129,255,255,226,35,0,0,0,0,0,0,0,0,0,0,1,155,255,255,91,0,0,0,0,0,0,0,0,0,0,0,129,255,255,226,35,0,0,0,0,0,0,0,0,0,0,10,228,255,198,0,0,0,0,0,0,0,0,0,0,0,0,131,255,255,225,28,0,0,0,0,0,0,0,0,0,0,132,255,253,16,0,0,0,0,0,0,0,0,0,0,0,0,131,255,255,115,0,0,0,0,0,0,0,0,0,0,80,255,255,47,0,0,0,0,0,0,0,0,0,0,0,0,0,111,171,27,0,0,0,0,0,0,0,0,0,0,74,255,255,53,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,115,255,255,26,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,205,255,217,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,106,255,255,123,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,107,250,255,226,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,46,68,68,68,68,75,114,205,255,255,245,53,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,84,255,255,255,255,255,255,255,255,255,226,53,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,84,255,255,255,255,255,255,255,217,122,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,46,68,68,68,68,54,25,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6,218,245,43,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,31,255,255,95,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,32,255,255,96,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,32,255,255,96,0,0,0,0,0,0,0,0,0,0,4,32,34,34,34,34,34,34,34,34,30,2,27,171,187,187,196,255,255,213,187,187,183,62,0,0,0,0,17,162,245,255,255,255,255,255,255,255,255,255,255,160,115,255,255,255,255,255,255,255,255,255,255,179,0,0,0,2,192,255,255,255,255,255,255,255,255,255,255,255,255,194,27,171,187,187,196,255,255,213,187,187,183,62,0,0,0,69,255,255,175,102,102,102,102,102,102,102,102,102,96,22,0,0,0,0,32,255,255,96,0,0,0,0,0,0,0,118,255,255,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,32,255,255,96,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,31,255,255,95,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6,218,245,43,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6,14,0,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,16,139,78,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,116,255,244,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,121,255,255,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,134,255,248,0,0,0,0,0,0,0,76,255,255,149,68,68,68,68,68,68,68,68,68,68,68,68,68,68,68,84,228,255,202,0,0,0,0,0,0,0,5,204,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,86,0,0,0,0,0,0,0,0,31,191,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,243,105,0,0,0,0,0,0,0,0,0,0,0,25,65,68,68,68,68,68,68,68,68,68,68,68,68,68,68,50,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,106,54,0,0,0,0,0,0,6,60,91,114,113,91,57,4,0,0,0,0,0,0,0,0,0,0,0,0,0,109,255,236,0,0,0,0,67,171,242,255,255,255,255,255,255,237,162,47,0,0,0,0,0,0,0,0,0,0,0,128,255,255,0,0,47,189,255,255,255,255,255,255,255,255,255,255,255,253,162,20,0,0,0,0,0,0,0,0,0,128,255,255,0,92,246,255,255,242,161,84,39,11,11,40,90,169,249,255,255,221,43,0,0,0,0,0,0,0,0,128,255,255,129,255,255,250,139,20,0,0,0,0,0,0,0,0,35,172,255,255,240,43,0,0,0,0,0,0,0,128,255,255,255,255,233,63,0,0,0,0,0,0,0,0,0,0,0,0,116,253,255,221,19,0,0,0,0,0,0,128,255,255,255,233,93,68,68,29,0,0,0,0,0,0,0,0,0,0,0,117,255,255,160,0,0,0,0,0,0,170,255,255,255,255,255,255,255,246,29,0,0,0,0,0,0,0,0,0,0,0,174,255,253,46,0,0,0,0,0,140,255,255,255,255,255,255,255,246,29,0,0,0,0,0,0,0,0,0,0,0,35,249,255,160,0,0,0,0,0,0,82,79,68,68,68,68,68,29,0,0,0,0,0,0,0,0,0,0,0,0,0,170,255,236,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,91,255,255,56,0,0,0,0,0,44,15,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,40,255,255,88,0,0,0,0,84,255,212,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,13,255,255,114,0,0,0,0,115,255,255,13,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,14,255,255,113,0,0,0,0,89,255,255,39,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,40,255,255,87,0,0,0,0,58,255,255,90,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,92,255,255,55,0,0,0,0,4,237,255,169,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,171,255,235,3,0,0,0,0,0,162,255,249,35,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,37,250,255,159,0,0,0,0,0,0,47,253,255,173,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,177,255,252,45,0,0,0,0,0,0,0,162,255,255,116,0,0,0,0,0,0,0,0,0,0,0,0,0,0,119,255,255,157,0,0,0,0,0,0,0,0,20,221,255,253,117,0,0,0,0,0,0,0,0,0,0,0,0,118,253,255,220,18,0,0,0,0,0,0,0,0,0,44,240,255,255,175,36,0,0,0,0,0,0,0,0,37,176,255,255,240,43,0,0,0,0,0,0,0,0,0,0,0,43,221,255,255,250,170,91,40,12,12,41,92,171,250,255,255,219,42,0,0,0,0,0,0,0,0,0,0,0,0,0,19,160,253,255,255,255,255,255,255,255,255,255,255,253,158,18,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,46,160,236,255,255,255,255,255,255,235,160,45,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,56,89,113,113,89,55,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,16,102,119,119,119,119,119,119,111,36,0,0,0,0,37,111,119,119,119,119,119,119,102,15,0,0,0,0,0,16,222,255,255,255,255,255,255,255,255,246,54,0,0,55,246,255,255,255,255,255,255,255,255,221,16,0,0,0,0,104,255,255,255,255,255,255,255,255,255,255,165,0,0,167,255,255,255,255,255,255,255,255,255,255,101,0,0,0,0,128,255,255,0,0,0,0,0,0,191,255,191,0,0,191,255,191,0,0,0,0,0,0,255,255,128,0,0,0,0,128,255,255,0,0,0,0,0,0,191,255,191,0,0,191,255,191,0,0,0,0,0,0,255,255,128,0,0,0,0,128,255,255,0,0,0,0,0,0,191,255,191,0,0,191,255,191,0,0,0,0,0,0,255,255,128,0,0,0,0,128,255,255,0,0,0,0,0,0,191,255,191,0,0,191,255,191,0,0,0,0,0,0,255,255,128,0,0,0,0,128,255,255,0,0,0,0,0,0,191,255,191,0,0,191,255,191,0,0,0,0,0,0,255,255,128,0,0,0,0,128,255,255,0,0,0,0,0,0,191,255,191,0,0,191,255,191,0,0,0,0,0,0,255,255,128,0,0,0,0,113,255,255,187,187,187,187,187,187,238,255,176,0,0,177,255,238,187,187,187,187,187,187,255,255,113,0,0,0,0,36,246,255,255,255,255,255,255,255,255,255,89,0,0,91,255,255,255,255,255,255,255,255,255,245,35,0,0,0,0,0,54,165,187,187,187,187,187,187,175,90,0,0,0,0,91,175,187,187,187,187,187,187,164,54,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,55,167,187,187,187,187,187,187,176,92,0,0,0,0,92,176,187,187,187,187,187,187,166,54,0,0,0,0,0,37,246,255,255,255,255,255,255,255,255,255,90,0,0,92,255,255,255,255,255,255,255,255,255,246,36,0,0,0,0,113,255,255,187,187,187,187,187,187,238,255,176,0,0,177,255,238,187,187,187,187,187,187,255,255,113,0,0,0,0,128,255,255,0,0,0,0,0,0,191,255,191,0,0,191,255,191,0,0,0,0,0,0,255,255,128,0,0,0,0,128,255,255,0,0,0,0,0,0,191,255,191,0,0,191,255,191,0,0,0,0,0,0,255,255,128,0,0,0,0,128,255,255,0,0,0,0,0,0,191,255,191,0,0,191,255,191,0,0,0,0,0,0,255,255,128,0,0,0,0,128,255,255,0,0,0,0,0,0,191,255,191,0,0,191,255,191,0,0,0,0,0,0,255,255,128,0,0,0,0,128,255,255,0,0,0,0,0,0,191,255,191,0,0,191,255,191,0,0,0,0,0,0,255,255,128,0,0,0,0,128,255,255,0,0,0,0,0,0,191,255,191,0,0,191,255,191,0,0,0,0,0,0,255,255,128,0,0,0,0,102,255,255,255,255,255,255,255,255,255,255,164,0,0,166,255,255,255,255,255,255,255,255,255,255,100,0,0,0,0,16,221,255,255,255,255,255,255,255,255,246,53,0,0,54,246,255,255,255,255,255,255,255,255,220,15,0,0,0,0,0,15,101,136,136,136,136,136,136,114,36,0,0,0,0,36,114,136,136,136,136,136,136,100,15,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,104,192,192,192,192,104,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,187,255,255,255,255,187,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,18,51,0,0,0,0,192,255,255,255,255,192,0,0,0,0,51,18,0,0,0,0,0,0,0,0,0,0,0,20,215,253,91,0,0,0,197,255,255,255,255,197,0,0,0,91,253,215,20,0,0,0,0,0,0,0,0,0,20,215,249,255,253,98,8,96,237,255,255,255,255,237,96,8,98,253,255,249,215,20,0,0,0,0,0,0,0,18,215,249,255,255,255,254,243,250,254,255,255,255,255,254,250,243,254,255,255,255,249,215,18,0,0,0,0,0,0,51,253,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,253,51,0,0,0,0,0,0,0,85,253,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,253,92,0,0,0,0,0,0,0,0,0,98,254,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,254,98,0,0,0,0,0,0,0,0,0,0,9,243,255,255,255,255,255,255,248,255,255,248,255,255,255,255,255,255,243,9,0,0,0,0,0,0,0,0,0,0,96,250,255,255,255,255,250,241,115,46,46,116,242,250,255,255,255,255,250,96,0,0,0,0,0,0,103,192,194,196,235,254,255,255,255,255,241,37,0,0,0,0,38,242,255,255,255,255,254,235,196,194,192,103,0,0,187,255,255,255,255,255,255,255,255,248,115,0,0,0,0,0,0,118,248,255,255,255,255,255,255,255,255,187,0,0,187,255,255,255,255,255,255,255,255,255,46,0,0,0,0,0,0,47,255,255,255,255,255,255,255,255,255,187,0,0,187,255,255,255,255,255,255,255,255,255,46,0,0,0,0,0,0,47,255,255,255,255,255,255,255,255,255,187,0,0,187,255,255,255,255,255,255,255,255,248,116,0,0,0,0,0,0,118,248,255,255,255,255,255,255,255,255,187,0,0,103,192,194,196,235,254,255,255,255,255,242,38,0,0,0,0,39,243,255,255,255,255,254,235,196,194,192,103,0,0,0,0,0,0,96,250,255,255,255,255,250,243,117,47,47,118,243,250,255,255,255,255,250,96,0,0,0,0,0,0,0,0,0,0,9,243,255,255,255,255,255,255,248,255,255,248,255,255,255,255,255,255,243,9,0,0,0,0,0,0,0,0,0,0,98,254,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,254,98,0,0,0,0,0,0,0,0,0,85,253,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,253,92,0,0,0,0,0,0,0,51,253,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,253,51,0,0,0,0,0,0,18,215,249,255,255,255,254,243,250,254,255,255,255,255,254,250,243,254,255,255,255,249,215,18,0,0,0,0,0,0,0,20,215,249,255,253,98,8,96,237,255,255,255,255,237,96,8,98,253,255,249,215,20,0,0,0,0,0,0,0,0,0,20,215,253,91,0,0,0,197,255,255,255,255,197,0,0,0,91,253,215,20,0,0,0,0,0,0,0,0,0,0,0,18,51,0,0,0,0,192,255,255,255,255,192,0,0,0,0,51,18,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,187,255,255,255,255,187,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,104,192,192,192,192,104,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,45,46,2,0,0,0,0,0,0,0,0,0,21,53,23,0,0,0,0,0,0,0,0,0,0,0,0,0,69,226,255,255,225,67,0,0,0,0,0,0,9,160,254,255,252,157,10,0,0,0,0,0,0,0,0,0,0,41,246,255,255,255,255,250,81,0,0,0,0,0,160,255,255,255,255,255,192,11,0,0,0,0,0,0,0,0,0,148,255,250,104,105,246,255,250,81,0,0,0,23,252,255,190,75,186,255,255,192,11,0,0,0,0,0,0,0,0,186,255,196,0,0,69,246,255,250,81,0,0,59,255,255,69,0,7,180,255,255,192,11,0,0,0,0,0,0,0,191,255,191,0,0,0,62,244,255,250,81,0,64,255,255,64,0,0,6,177,255,255,195,13,0,0,0,0,0,0,191,255,191,0,0,0,0,62,244,255,250,81,64,255,255,64,0,0,0,6,177,255,255,195,13,0,0,0,0,0,191,255,191,0,0,0,0,0,62,244,255,250,125,255,255,64,0,0,0,0,6,177,255,255,195,13,0,0,0,0,191,255,191,0,0,0,0,0,0,62,244,255,251,255,255,64,0,0,0,0,0,6,177,255,255,195,13,0,0,0,191,255,191,0,0,0,0,0,0,0,69,246,255,255,255,64,0,0,0,0,0,0,7,180,255,255,185,1,0,0,191,255,191,0,0,0,0,0,0,0,0,69,248,255,255,65,0,0,0,0,0,0,0,7,180,255,255,96,0,0,191,255,191,0,0,0,0,0,0,0,0,0,144,255,255,92,0,0,0,0,0,0,0,0,8,226,255,166,0,0,191,255,191,0,0,0,0,0,0,0,0,0,144,255,255,92,0,0,0,0,0,0,0,0,8,227,255,165,0,0,191,255,191,0,0,0,0,0,0,0,0,69,248,255,255,65,0,0,0,0,0,0,0,7,180,255,255,95,0,0,191,255,191,0,0,0,0,0,0,0,69,246,255,255,255,64,0,0,0,0,0,0,7,180,255,255,184,1,0,0,191,255,191,0,0,0,0,0,0,69,246,255,251,255,255,64,0,0,0,0,0,6,177,255,255,195,12,0,0,0,191,255,191,0,0,0,0,0,69,246,255,250,125,255,255,64,0,0,0,0,6,177,255,255,195,12,0,0,0,0,191,255,191,0,0,0,0,69,246,255,250,81,64,255,255,64,0,0,0,6,177,255,255,195,12,0,0,0,0,0,191,255,191,0,0,0,69,246,255,250,81,0,64,255,255,64,0,0,6,177,255,255,195,12,0,0,0,0,0,0,186,255,197,0,0,69,246,255,250,81,0,0,59,255,255,69,0,7,180,255,255,192,11,0,0,0,0,0,0,0,147,255,250,105,106,246,255,250,81,0,0,0,22,252,255,191,76,187,255,255,192,11,0,0,0,0,0,0,0,0,41,246,255,255,255,255,250,81,0,0,0,0,0,159,255,255,255,255,255,192,11,0,0,0,0,0,0,0,0,0,0,68,225,255,255,223,66,0,0,0,0,0,0,8,158,254,255,251,155,10,0,0,0,0,0,0,0,0,0,0,0,0,3,42,45,2,0,0,0,0,0,0,0,0,0,19,51,22,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,35,141,183,187,187,187,187,183,140,35,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,64,244,255,255,255,255,255,255,255,255,244,63,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,224,255,251,195,187,187,187,187,195,251,255,222,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,38,255,255,106,0,0,0,0,0,0,107,255,255,38,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,64,255,255,64,0,0,0,0,0,0,64,255,255,64,0,0,0,0,0,0,0,0,0,0,27,171,187,187,187,187,204,255,255,204,187,187,187,187,187,187,204,255,255,204,187,187,187,187,171,27,0,0,0,0,115,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,115,0,0,0,0,27,171,187,255,255,221,187,187,187,187,187,187,187,187,187,187,187,187,187,187,221,255,255,187,171,27,0,0,0,0,0,0,0,255,255,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,27,114,27,0,0,27,114,27,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,173,255,173,0,0,173,255,173,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,191,255,191,0,0,191,255,191,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,191,255,191,0,0,191,255,191,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,191,255,191,0,0,191,255,191,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,191,255,191,0,0,191,255,191,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,191,255,191,0,0,191,255,191,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,191,255,191,0,0,191,255,191,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,191,255,191,0,0,191,255,191,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,173,255,173,0,0,173,255,173,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,27,114,27,0,0,27,114,27,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,255,255,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,128,255,255,0,0,0,0,0,0,0,0,0,0,230,255,170,0,0,0,0,0,0,0,0,0,0,0,0,0,0,171,255,229,0,0,0,0,0,0,0,0,0,0,161,255,255,209,187,187,187,187,187,187,187,187,187,187,187,187,209,255,255,159,0,0,0,0,0,0,0,0,0,0,22,221,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,221,21,0,0,0,0,0,0,0,0,0,0,0,13,122,175,187,187,187,187,187,187,187,187,187,187,187,187,175,121,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,21,181,181,21,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,27,215,255,255,215,27,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,34,222,255,255,255,255,222,34,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,41,229,255,255,145,145,255,255,229,41,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,49,234,255,255,136,0,0,119,255,255,237,54,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,53,237,255,255,126,0,0,0,0,118,254,255,240,59,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,64,242,255,254,111,0,0,128,136,0,0,104,253,255,245,70,0,0,0,0,0,0,0,0,0,0,0,0,0,76,247,255,252,97,0,1,143,255,255,151,2,0,90,251,255,249,82,0,0,0,0,0,0,0,0,0,0,0,88,250,255,249,84,0,3,158,255,255,255,255,165,5,0,77,247,255,252,95,0,0,0,0,0,0,0,0,0,102,253,255,245,72,0,6,172,255,255,255,255,255,255,178,8,0,65,243,255,254,109,0,0,0,0,0,0,0,108,254,255,243,66,0,10,185,255,255,255,255,255,255,255,255,191,13,0,61,240,255,254,116,0,0,0,0,0,125,255,255,236,52,0,16,196,255,255,255,255,255,255,255,255,255,255,202,19,0,52,236,255,255,125,0,0,0,18,254,255,230,44,0,22,207,255,255,255,255,255,255,255,255,255,255,255,255,206,22,0,44,230,255,254,18,0,0,1,160,194,36,0,28,215,255,255,255,251,221,221,221,221,221,221,251,255,255,255,215,28,0,36,194,160,1,0,0,0,0,0,0,0,183,255,255,255,255,223,0,0,0,0,0,0,223,255,255,255,255,183,0,0,0,0,0,0,0,0,0,0,0,0,191,255,255,255,255,223,0,0,0,0,0,0,223,255,255,255,255,191,0,0,0,0,0,0,0,0,0,0,0,0,191,255,255,255,255,223,0,0,0,0,0,0,223,255,255,255,255,191,0,0,0,0,0,0,0,0,0,0,0,0,191,255,255,255,255,223,0,0,0,0,0,0,223,255,255,255,255,191,0,0,0,0,0,0,0,0,0,0,0,0,191,255,255,255,255,223,0,0,0,0,0,0,223,255,255,255,255,191,0,0,0,0,0,0,0,0,0,0,0,0,191,255,255,255,255,223,0,0,0,0,0,0,223,255,255,255,255,191,0,0,0,0,0,0,0,0,0,0,0,0,191,255,255,255,255,251,221,221,221,221,221,221,251,255,255,255,255,191,0,0,0,0,0,0,0,0,0,0,0,0,191,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,191,0,0,0,0,0,0,0,0,0,0,0,0,191,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,191,0,0,0,0,0,0,0,0,0,0,0,0,166,221,221,221,221,221,221,221,221,221,221,221,221,221,221,221,221,166,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 }
++};
++static const unsigned char _iconsSmall[10][400] = {
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15,109,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15,201,255,62,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15,200,255,137,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15,200,255,137,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,26,219,255,172,85,85,85,85,85,85,75,31,0,0,0,0,0,0,0,0,174,255,255,255,255,255,255,255,255,255,255,255,188,38,0,0,0,0,0,0,26,219,255,172,85,85,85,85,85,85,96,162,251,238,43,0,0,0,0,0,0,15,200,255,137,0,0,0,0,0,0,0,69,249,206,2,0,0,0,0,0,0,15,200,255,137,0,0,0,0,0,0,0,139,255,60,0,0,0,0,0,0,0,15,201,255,62,0,0,0,0,0,0,60,255,112,0,0,0,0,0,0,0,0,15,109,12,0,0,0,0,0,0,54,255,116,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,121,255,72,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,41,239,223,6,0,0,0,0,0,0,0,0,0,0,6,34,34,34,54,122,239,250,67,0,0,0,0,0,0,0,0,0,0,0,147,255,255,255,255,255,223,67,0,0,0,0,0,0,0,0,0,0,0,0,47,133,136,136,116,72,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,43,173,19,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,105,255,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,106,255,64,0,0,0,0,0,2,70,102,102,102,102,102,102,92,39,199,204,225,255,217,204,189,13,0,1,176,255,255,255,255,255,255,255,255,75,199,204,225,255,217,204,189,13,0,55,255,166,68,68,68,68,68,68,48,0,0,0,106,255,64,0,0,0,0,85,255,85,0,0,0,0,0,0,0,0,0,0,105,255,64,0,0,0,0,85,255,85,0,0,0,0,0,0,0,0,0,0,43,173,19,0,0,0,0,85,255,85,0,0,0,0,0,0,0,0,0,0,0,69,34,0,0,0,0,85,255,85,0,0,0,0,0,0,0,0,0,0,0,250,164,0,0,0,0,85,255,85,0,0,0,0,0,0,0,0,0,0,0,255,169,0,0,0,0,85,255,85,0,0,0,0,0,0,0,0,0,0,0,255,169,0,0,0,0,85,255,85,0,0,0,0,0,0,0,0,0,0,0,255,169,0,0,0,0,85,255,85,0,0,0,0,0,0,0,0,0,0,0,255,169,0,0,0,0,60,255,153,37,34,34,34,34,34,34,34,34,34,84,255,143,0,0,0,0,3,192,255,255,255,255,255,255,255,255,255,255,255,255,240,38,0,0,0,0,0,6,91,133,136,136,136,136,136,136,136,136,136,110,28,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,70,3,0,0,0,3,46,74,74,44,2,0,0,0,0,0,0,0,0,76,255,76,0,27,149,235,255,255,255,255,231,136,17,0,0,0,0,0,0,85,255,85,95,246,255,206,132,96,96,135,214,255,234,61,0,0,0,0,0,85,255,171,255,223,69,0,0,0,0,0,1,91,241,249,61,0,0,0,0,85,255,255,208,51,33,1,0,0,0,0,0,0,46,241,233,17,0,0,0,123,255,255,255,255,255,105,0,0,0,0,0,0,0,93,255,135,0,0,0,23,179,143,136,136,129,28,0,0,0,0,0,0,0,2,215,229,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,136,255,43,0,0,37,194,37,0,0,0,0,0,0,0,0,0,0,0,0,98,255,72,0,0,72,255,97,0,0,0,0,0,0,0,0,0,0,0,0,99,255,71,0,0,44,255,134,0,0,0,0,0,0,0,0,0,0,0,0,136,255,43,0,0,2,231,214,1,0,0,0,0,0,0,0,0,0,0,2,216,229,1,0,0,0,136,255,91,0,0,0,0,0,0,0,0,0,0,94,255,134,0,0,0,0,17,234,241,46,0,0,0,0,0,0,0,0,47,242,232,16,0,0,0,0,0,61,249,241,93,1,0,0,0,0,2,94,242,248,60,0,0,0,0,0,0,0,61,233,255,215,137,97,97,137,216,255,232,60,0,0,0,0,0,0,0,0,0,17,135,230,255,255,255,255,229,134,16,0,0,0,0,0,0,0,0,0,0,0,0,2,42,73,73,42,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,12,79,85,85,85,72,5,0,0,5,72,85,85,85,79,12,0,0,0,12,235,255,255,255,255,255,203,0,0,204,255,255,255,255,255,234,12,0,0,79,255,141,85,85,85,170,255,36,36,255,170,85,85,85,141,255,79,0,0,85,255,85,0,0,0,128,255,42,42,255,128,0,0,0,85,255,85,0,0,85,255,85,0,0,0,128,255,42,42,255,128,0,0,0,85,255,85,0,0,85,255,85,0,0,0,128,255,42,42,255,128,0,0,0,85,255,85,0,0,72,255,164,119,119,119,187,255,29,29,255,187,119,119,119,164,255,72,0,0,5,203,255,255,255,255,255,165,0,0,166,255,255,255,255,255,203,5,0,0,0,0,31,34,34,34,25,0,0,0,0,25,34,34,34,31,0,0,0,0,0,0,31,34,34,34,25,0,0,0,0,25,34,34,34,31,0,0,0,0,5,205,255,255,255,255,255,166,0,0,167,255,255,255,255,255,204,5,0,0,72,255,176,136,136,136,196,255,29,29,255,196,136,136,136,176,255,72,0,0,85,255,85,0,0,0,128,255,42,42,255,128,0,0,0,85,255,85,0,0,85,255,85,0,0,0,128,255,42,42,255,128,0,0,0,85,255,85,0,0,85,255,85,0,0,0,128,255,42,42,255,128,0,0,0,85,255,85,0,0,79,255,141,85,85,85,170,255,36,36,255,170,85,85,85,141,255,79,0,0,12,234,255,255,255,255,255,203,0,0,204,255,255,255,255,255,234,12,0,0,0,11,79,85,85,85,72,5,0,0,5,72,85,85,85,79,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,20,34,34,20,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,217,233,233,217,0,0,0,0,0,0,0,0,0,0,0,0,93,38,0,0,228,255,255,228,0,0,38,93,0,0,0,0,0,0,0,118,241,233,44,47,240,255,255,240,47,44,233,241,118,0,0,0,0,0,92,241,255,255,241,236,254,255,255,254,236,241,255,255,241,92,0,0,0,0,38,231,255,255,255,255,255,255,255,255,255,255,255,255,233,38,0,0,0,0,0,44,241,255,255,255,255,255,255,255,255,255,255,241,44,0,0,0,0,0,0,47,236,255,255,251,231,145,145,231,251,255,255,236,47,0,0,0,21,215,224,241,254,255,255,231,19,0,0,19,230,255,255,254,241,224,215,21,37,233,255,255,255,255,255,144,0,0,0,0,144,255,255,255,255,255,233,37,37,233,255,255,255,255,255,145,0,0,0,0,145,255,255,255,255,255,233,37,21,215,224,241,254,255,255,231,19,0,0,19,231,255,255,254,241,224,215,21,0,0,0,47,236,255,255,251,231,145,145,231,251,255,255,236,47,0,0,0,0,0,0,44,241,255,255,255,255,255,255,255,255,255,255,241,44,0,0,0,0,0,38,231,255,255,255,255,255,255,255,255,255,255,255,255,233,38,0,0,0,0,92,241,255,255,241,236,254,255,255,254,236,241,255,255,241,92,0,0,0,0,0,118,241,233,44,47,240,255,255,240,47,44,233,241,118,0,0,0,0,0,0,0,93,38,0,0,228,255,255,228,0,0,38,93,0,0,0,0,0,0,0,0,0,0,0,0,217,233,233,217,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,20,34,34,20,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,69,106,30,0,0,0,0,0,40,98,67,0,0,0,0,0,0,0,0,140,255,255,248,96,0,0,0,66,244,255,255,168,5,0,0,0,0,0,11,247,191,67,222,253,97,0,0,174,243,68,168,255,174,5,0,0,0,0,42,255,128,0,29,220,254,104,0,212,212,0,3,162,255,180,7,0,0,0,42,255,128,0,0,29,220,254,104,212,212,0,0,3,162,255,180,7,0,0,42,255,128,0,0,0,29,220,254,230,212,0,0,0,3,162,255,180,7,0,42,255,128,0,0,0,0,30,222,255,224,0,0,0,0,3,164,255,154,0,42,255,128,0,0,0,0,0,31,253,244,0,0,0,0,0,3,185,254,17,42,255,128,0,0,0,0,0,31,253,244,0,0,0,0,0,3,185,254,17,42,255,128,0,0,0,0,30,222,255,224,0,0,0,0,3,164,255,153,0,42,255,128,0,0,0,29,220,254,229,212,0,0,0,3,162,255,180,7,0,42,255,128,0,0,29,220,254,103,212,212,0,0,3,162,255,180,7,0,0,42,255,128,0,29,220,254,103,0,212,212,0,3,162,255,180,7,0,0,0,11,247,191,67,222,253,97,0,0,174,244,68,168,255,174,5,0,0,0,0,0,138,255,255,248,96,0,0,0,65,243,255,255,168,5,0,0,0,0,0,0,0,68,105,30,0,0,0,0,0,40,97,66,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,6,34,34,34,34,6,0,0,0,0,0,0,0,0,0,0,0,0,0,82,241,255,255,255,255,241,80,0,0,0,0,0,0,0,0,0,0,0,6,242,226,136,136,136,136,227,240,6,0,0,0,0,0,0,0,0,0,0,39,255,130,0,0,0,0,130,255,39,0,0,0,0,0,0,37,199,204,204,212,255,230,204,204,204,204,230,255,212,204,204,199,37,0,0,37,199,238,255,204,204,204,204,204,204,204,204,204,204,255,238,199,37,0,0,0,0,169,255,0,0,0,0,0,0,0,0,0,0,255,169,0,0,0,0,0,0,169,255,0,0,0,0,0,0,0,0,0,0,255,169,0,0,0,0,0,0,169,255,0,0,46,149,6,6,149,46,0,0,255,169,0,0,0,0,0,0,169,255,0,0,127,255,41,41,255,127,0,0,255,169,0,0,0,0,0,0,169,255,0,0,128,255,42,42,255,128,0,0,255,169,0,0,0,0,0,0,169,255,0,0,128,255,42,42,255,128,0,0,255,169,0,0,0,0,0,0,169,255,0,0,128,255,42,42,255,128,0,0,255,169,0,0,0,0,0,0,169,255,0,0,128,255,42,42,255,128,0,0,255,169,0,0,0,0,0,0,169,255,0,0,88,234,19,19,234,88,0,0,255,169,0,0,0,0,0,0,169,255,0,0,0,0,0,0,0,0,0,0,255,169,0,0,0,0,0,0,167,255,3,0,0,0,0,0,0,0,0,3,255,166,0,0,0,0,0,0,120,255,165,119,119,119,119,119,119,119,119,166,255,118,0,0,0,0,0,0,10,184,255,255,255,255,255,255,255,255,255,255,182,9,0,0,0,0,0,0,0,0,22,34,34,34,34,34,34,34,34,22,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11,172,172,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15,196,255,255,196,15,0,0,0,0,0,0,0,0,0,0,0,0,0,20,205,255,138,138,255,205,20,0,0,0,0,0,0,0,0,0,0,0,24,210,255,136,0,0,119,255,215,28,0,0,0,0,0,0,0,0,0,31,219,254,114,0,128,136,0,106,253,223,35,0,0,0,0,0,0,0,40,227,252,100,1,143,255,255,151,2,92,251,230,44,0,0,0,0,0,49,234,251,94,3,158,255,255,255,255,165,5,87,250,237,54,0,0,0,56,239,247,76,6,172,255,255,255,255,255,255,178,8,76,247,239,56,0,0,173,243,65,10,184,255,255,255,255,255,255,255,255,190,13,65,243,173,0,0,18,27,0,179,255,255,240,68,68,68,68,240,255,255,179,0,27,18,0,0,0,0,0,212,255,255,234,0,0,0,0,234,255,255,212,0,0,0,0,0,0,0,0,212,255,255,234,0,0,0,0,234,255,255,212,0,0,0,0,0,0,0,0,212,255,255,234,0,0,0,0,234,255,255,212,0,0,0,0,0,0,0,0,212,255,255,247,153,153,153,153,247,255,255,212,0,0,0,0,0,0,0,0,212,255,255,255,255,255,255,255,255,255,255,212,0,0,0,0,0,0,0,0,198,238,238,238,238,238,238,238,238,238,238,198,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,27,18,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,88,246,178,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,135,254,255,191,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15,181,255,254,254,191,0,0,0,0,0,0,0,0,0,0,0,0,0,37,214,255,255,255,253,191,0,0,0,0,0,0,0,0,0,0,0,0,72,241,254,255,255,255,253,191,0,0,0,0,0,0,0,0,0,0,0,86,253,253,255,255,255,255,253,191,0,0,0,0,0,0,0,0,0,0,0,86,253,253,255,255,255,255,253,191,0,0,0,0,0,0,0,0,0,0,0,0,72,241,254,255,255,255,253,191,0,0,0,0,0,0,0,0,0,0,0,0,0,36,214,255,255,255,253,191,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15,181,255,254,254,191,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,135,254,255,191,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,88,246,178,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,27,18,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 },
++	{ 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,18,27,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,178,246,88,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,191,255,254,135,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,191,254,254,255,181,15,0,0,0,0,0,0,0,0,0,0,0,0,0,0,191,253,255,255,255,219,42,0,0,0,0,0,0,0,0,0,0,0,0,0,191,253,255,255,255,254,244,79,0,0,0,0,0,0,0,0,0,0,0,0,191,253,255,255,255,255,254,253,86,0,0,0,0,0,0,0,0,0,0,0,191,253,255,255,255,255,253,253,86,0,0,0,0,0,0,0,0,0,0,0,191,253,255,255,255,254,244,79,0,0,0,0,0,0,0,0,0,0,0,0,191,253,255,255,255,219,41,0,0,0,0,0,0,0,0,0,0,0,0,0,191,254,254,255,181,15,0,0,0,0,0,0,0,0,0,0,0,0,0,0,191,255,254,135,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,178,246,88,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,18,27,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 }
++};
+diff --git a/src/platform/3ds/vc-ui.c b/src/platform/3ds/vc-ui.c
+new file mode 100644
+index 0000000..f5ba240
+--- /dev/null
++++ b/src/platform/3ds/vc-ui.c
+@@ -0,0 +1,1917 @@
++/* VC-style bottom screen UI for single-game forwarders.
++ *
++ * Screens: in-game controls (fast forward, quick save/load, slot picker),
++ * paused menu, save state grid and options. Everything is drawn with the
++ * port's ctr-gpu quad batcher, a procedurally generated texture atlas
++ * (rounded corners, icons, background) and the console's system font.
++ *
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++#include "vc-ui.h"
++
++#include <mgba/core/config.h>
++#include <mgba/core/core.h>
++#include <mgba/core/serialize.h>
++#include <mgba-util/image/png-io.h>
++#include <mgba-util/string.h>
++#include <mgba-util/vfs.h>
++
++#include "ctr-gpu.h"
++
++#include <3ds.h>
++#include <math.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
++
++#define DEVCMD_WRAP_HID
++#include "devcmd.h"
++#include "vc-icons.h"
++
++#define RGBA(R, G, B, A) ((u32) ((((A) & 0xFF) << 24) | (((B) & 0xFF) << 16) | (((G) & 0xFF) << 8) | ((R) & 0xFF)))
++#define HEXA(H, A) RGBA(((H) >> 16) & 0xFF, ((H) >> 8) & 0xFF, (H) & 0xFF, (A))
++#define HEX(H) HEXA(H, 0xFF)
++
++// The Virtual Console menu's cool grays and orange, with one icon color per
++// function as the system's own menus have
++struct Theme {
++	u32 text, textSoft, accent, tag, panel, recess, line, faint, faintText, dot, edge, tab;
++	u32 blue, teal, red, orange, gray;
++};
++
++static const struct Theme _themes[2] = {
++	{
++		.text = HEX(0x45494F), .textSoft = HEX(0x666C74), .accent = HEX(0xC4481E), .tag = HEX(0x6E7889),
++		.panel = HEX(0xF2F5F7), .recess = HEX(0xADACB7), .line = HEX(0xB4BBC1), .faint = HEX(0x8D8B98),
++		.faintText = HEX(0x666570), .dot = HEX(0x9AA2AB), .edge = HEX(0x4A4F57), .tab = HEX(0xFFFFFF),
++		.blue = HEX(0x1C86B8), .teal = HEX(0x16907A), .red = HEX(0xCC5030), .orange = HEX(0xE07F08), .gray = HEX(0x6B727B),
++	}, {
++		.text = HEX(0xE9EBEE), .textSoft = HEX(0xA9AFB9), .accent = HEX(0xFF8A5A), .tag = HEX(0x5F6B7E),
++		.panel = HEX(0x2B2F36), .recess = HEX(0x1C1F24), .line = HEX(0x474D57), .faint = HEX(0x3A3F47),
++		.faintText = HEX(0x828994), .dot = HEX(0x565D68), .edge = HEX(0x0C0E11), .tab = HEX(0xB4B8C0),
++		.blue = HEX(0x58BDEB), .teal = HEX(0x4CCBAD), .red = HEX(0xFF8566), .orange = HEX(0xFFB04A), .gray = HEX(0xB4BAC4),
++	}
++};
++
++#define THEME (_themes[vc.opts[OPT_NIGHT]])
++#define C_TEXT THEME.text
++#define C_TEXT_SOFT THEME.textSoft
++#define C_ACCENT THEME.accent
++#define C_TAG THEME.tag
++#define C_PANEL THEME.panel
++#define C_RECESS THEME.recess
++#define C_LINE THEME.line
++#define C_FAINT THEME.faint
++#define C_FAINT_TEXT THEME.faintText
++#define C_DOT THEME.dot
++#define C_EDGE THEME.edge
++#define C_ICON_BLUE THEME.blue
++#define C_ICON_TEAL THEME.teal
++#define C_ICON_RED THEME.red
++#define C_ICON_ORANGE THEME.orange
++#define C_ICON_GRAY THEME.gray
++#define C_WHITE HEX(0xFFFFFF)
++#define C_FOCUS HEX(0x3CDC78)
++
++// Text sizes, as 3dsDL uses them: citro2d scales of 0.62, 0.6, 0.54, 0.52, 0.5
++// and 0.4 on a 30 px font, times its 1.4 boost
++#define PX_BODY 26
++#define PX_TAB 25
++#define PX_SMALL 23
++#define PX_ROW 22
++#define PX_TILE 21
++#define PX_TAG 17
++
++#define TRACKING 0.0f
++#define SCREEN_W 320
++#define SCREEN_H 240
++#define NUM_SLOTS 4
++#define WAKE_FRAMES 300
++#define TOAST_FRAMES 110
++#define ARM_MS 5000
++#define DONE_FRAMES 90
++#define TOUCH_GUARD_FRAMES 15
++
++// ---------------------------------------------------------------------------
++// Atlas layout
++// ---------------------------------------------------------------------------
++#define ATLAS_SIZE 256
++#define SOLID_U 2
++#define SOLID_V 2
++#define RADIUS_Y 16
++// Tab for the bottom corners
++#define TAB_W 48
++#define TAB_H 32
++#define TAB_CAP 28
++#define TAB_R 22
++#define TAB_Y 64
++// Vertical gradient: rest screen
++#define STRIP_Y 64
++#define STRIP_H 48
++#define REST_X 56
++// Background tile
++#define CHECK_X 64
++#define CHECK_NIGHT_X 116
++#define CHECK_Y 64
++#define CHECK_SIZE 48
++#define CHECK_CELL 4
++#define ICON_Y 114
++#define ICON_CELL 22
++#define BIG_Y 138
++#define BIG_CELL 32
++
++// 9-slice "skins" with gradients, bevel and border, rendered at startup
++#define SKIN_Y 172
++#define SKIN_W 26
++#define SKIN_H 44
++#define SKIN_R 10
++#define SKIN_CAP 12
++#define SKIN_STRIDE 28
++#define GLOW_X 0
++#define GLOW_Y 218
++#define GLOW_SIZE 36
++#define GLOW_R 14
++#define GLOW_INSET 3
++#define SHADOW_X 40
++#define SHADOW_Y 218
++#define SHADOW_SIZE 32
++#define SHADOW_SPREAD 4
++
++// BUTTON and PRIMARY are followed by their pressed versions
++enum Skin {
++	SKIN_BUTTON,
++	SKIN_BUTTON_PRESSED,
++	SKIN_RECESS,
++	SKIN_NIGHT, // the three above again, for night mode
++	SKIN_NIGHT_PRESSED,
++	SKIN_NIGHT_RECESS,
++	SKIN_PRIMARY,
++	SKIN_PRIMARY_PRESSED,
++	SKIN_MAX
++};
++
++struct SkinDef {
++	struct {
++		float at;
++		u32 color;
++	} stops[5];
++	u32 edgeTop;
++	u32 edgeBottom;
++	float highlight;
++	float darken;
++};
++
++#define LOOK_BUTTON { { 0, 0xFFFFFF }, { 0.45f, 0xF3F6F8 }, { 0.78f, 0xDFE5E9 }, { 0.92f, 0xCBD3D9 }, { 1, 0xAFB9C1 } }, 0x8E979F, 0x5F6870
++#define LOOK_NIGHT { { 0, 0x515762 }, { 0.45f, 0x454B55 }, { 0.78f, 0x3B4049 }, { 0.92f, 0x31363E }, { 1, 0x272B31 } }, 0x14161A, 0x08090B
++#define LOOK_PRIMARY { { 0, 0xE98650 }, { 0.4f, 0xD4663A }, { 0.75f, 0xC4552A }, { 0.92f, 0xB0461E }, { 1, 0x953812 } }, 0xA04A1C, 0x7A330C
++
++static const struct SkinDef _skins[SKIN_MAX] = {
++	[SKIN_BUTTON] = { LOOK_BUTTON, 0.85f, 0 },
++	[SKIN_BUTTON_PRESSED] = { LOOK_BUTTON, 0, 0.1f },
++	[SKIN_NIGHT] = { LOOK_NIGHT, 0.16f, 0 },
++	[SKIN_NIGHT_PRESSED] = { LOOK_NIGHT, 0, 0.2f },
++	[SKIN_NIGHT_RECESS] = { { { 0, 0x16181C }, { 0.06f, 0x1C1F24 }, { 0.5f, 0x1C1F24 }, { 0.9f, 0x1C1F24 }, { 1, 0x202329 } }, 0x121418, 0x2E333A, 0, 0 },
++	[SKIN_PRIMARY] = { LOOK_PRIMARY, 0.45f, 0 },
++	[SKIN_PRIMARY_PRESSED] = { LOOK_PRIMARY, 0, 0.12f },
++	[SKIN_RECESS] = { { { 0, 0x9D9CA8 }, { 0.06f, 0xA9A8B3 }, { 0.5f, 0xA9A8B3 }, { 0.9f, 0xA9A8B3 }, { 1, 0xAFAEB9 } }, 0x8B8A96, 0x93929E, 0, 0 },
++};
++
++static const int _radii[] = { 2, 3, 4, 5, 6, 7, 8, 10, 12, 14 };
++#define NUM_RADII (sizeof(_radii) / sizeof(*_radii))
++static int _radiusX[NUM_RADII];
++
++enum Screen {
++	SCR_MENU,
++	SCR_SLOTS,
++	SCR_OPTIONS,
++};
++
++enum Option {
++	OPT_SCREEN_SIZE,
++	OPT_FILTER,
++	OPT_GHOSTING,
++	OPT_ZR,
++	OPT_ZL,
++	OPT_CSTICK,
++	OPT_BOTTOM,
++	OPT_FF_SPEED,
++	OPT_NIGHT,
++	OPT_MAX
++};
++
++// What asks to be tapped again
++enum Action {
++	ACT_NONE,
++	ACT_LOAD,
++	ACT_CREATE,
++	ACT_RESET,
++	ACT_DELETE,
++};
++
++static const char* const _optionLabels[OPT_MAX] = {
++	"Screen size",
++	"Filter",
++	"Ghosting",
++	"ZR button",
++	"ZL button",
++	"C-stick",
++	"Bottom screen",
++	"Fast forward",
++	"Night mode",
++};
++
++// Names in vc.ini, which the injector writes; see injector/README.md
++static const char* const _optionKeys[OPT_MAX] = {
++	"screen", "filter", "ghosting", "zr", "zl", "cstick", "bottom", "ffspeed", "night"
++};
++
++static const char* const _optScreen[] = { "Pixel perfect", "Fit", "Stretch" };
++static const char* const _optFilter[] = { "Sharp", "Smooth" };
++static const char* const _optOnOff[] = { "Off", "On" };
++static const char* const _optZR[] = { "Hold for FF", "Toggle FF", "Off" };
++static const char* const _optZL[] = { "Quick Save", "Off" };
++static const char* const _optCStick[] = { "Change slot", "Off" };
++static const char* const _optBottom[] = { "Controls", "Dimmed", "Off" };
++static const char* const _optFFSpeed[] = { "2x", "3x", "4x" };
++
++static const char* const* const _optionValues[OPT_MAX] = {
++	_optScreen, _optFilter, _optOnOff, _optZR, _optZL, _optCStick, _optBottom, _optFFSpeed, _optOnOff
++};
++static const int _optionCounts[OPT_MAX] = { 3, 2, 2, 3, 2, 2, 3, 3, 2 };
++static const int _optionDefaults[OPT_MAX] = { 1, 0, 0, 0, 0, 0, 0, 2, 0 };
++
++struct VCSlot {
++	bool exists;
++	bool hasThumb;
++	bool texInit;
++	C3D_Tex tex;
++	unsigned w;
++	unsigned h;
++	char date[32];
++};
++
++static struct {
++	struct mGUIRunner* runner;
++	struct VCHost host;
++	struct mCore* loadedCore;
++	bool lcdInit;
++
++	C3D_Tex atlas;
++	bool atlasInit;
++
++	CFNT_s* font;
++	C3D_Tex* fontSheets;
++	float cellHeight;
++
++	int opts[OPT_MAX];
++	char settingsPath[PATH_MAX];
++	char stamp[24];
++	bool dirty;
++	bool armedByKey;
++	int slot;
++	bool ffOn;
++	bool resting;
++	bool zrBoost;
++	enum Screen screen;
++	struct VCSlot slots[NUM_SLOTS];
++	mColor* thumbBuffer;
++
++	char toast[64];
++	int toastFrames;
++	bool requestPause;
++	bool requestResume;
++	bool paused;
++
++	enum Action armed;
++	u64 armedUntil;
++	int savedFrames;
++	int loadedFrames;
++
++	int focus;
++	bool accept;
++	int optPage;
++	int optRow;
++
++	u32 keyMask;
++	int touchGuard;
++
++	u32 prevHeld;
++	bool touchHeld;
++	bool pressConsumed;
++	bool clicked;
++	int pressX;
++	int pressY;
++	int curX;
++	int curY;
++
++	int wakeFrames;
++	bool backlightOn;
++} vc;
++
++// ---------------------------------------------------------------------------
++// Atlas generation
++// ---------------------------------------------------------------------------
++static bool _inRoundRect(float px, float py, float x0, float y0, float x1, float y1, float r) {
++	if (px < x0 || py < y0 || px > x1 || py > y1) {
++		return false;
++	}
++	float cx = px < x0 + r ? x0 + r : (px > x1 - r ? x1 - r : px);
++	float cy = py < y0 + r ? y0 + r : (py > y1 - r ? y1 - r : py);
++	float dx = px - cx;
++	float dy = py - cy;
++	return dx * dx + dy * dy <= r * r;
++}
++
++static u32 _mix(u32 a, u32 b, float t) {
++	if (t < 0) {
++		t = 0;
++	} else if (t > 1) {
++		t = 1;
++	}
++	int r = ((a >> 16) & 0xFF) + (((int) ((b >> 16) & 0xFF) - (int) ((a >> 16) & 0xFF)) * t);
++	int g = ((a >> 8) & 0xFF) + (((int) ((b >> 8) & 0xFF) - (int) ((a >> 8) & 0xFF)) * t);
++	int bl = (a & 0xFF) + (((int) (b & 0xFF) - (int) (a & 0xFF)) * t);
++	return (r << 16) | (g << 8) | bl;
++}
++
++static inline u32 _texel(u8 r, u8 g, u8 b, u8 a) {
++	// GPU_RGBA8 texel layout as stored in memory
++	return ((u32) r << 24) | ((u32) g << 16) | ((u32) b << 8) | a;
++}
++
++static void _copyIcon(u32* pix, const unsigned char* mask, int size, int ox, int oy) {
++	int x, y;
++	for (y = 0; y < size; ++y) {
++		for (x = 0; x < size; ++x) {
++			pix[(oy + y) * ATLAS_SIZE + ox + x] = _texel(255, 255, 255, mask[y * size + x]);
++		}
++	}
++}
++
++static bool _buildAtlas(void) {
++	u32* pix = linearMemAlign(ATLAS_SIZE * ATLAS_SIZE * sizeof(u32), 0x80);
++	if (!pix) {
++		return false;
++	}
++	memset(pix, 0, ATLAS_SIZE * ATLAS_SIZE * sizeof(u32));
++
++	int x, y;
++	// Solid white block
++	for (y = 0; y < 8; ++y) {
++		for (x = 0; x < 8; ++x) {
++			pix[y * ATLAS_SIZE + x] = _texel(255, 255, 255, 255);
++		}
++	}
++
++	// Anti-aliased discs, one per supported corner radius
++	int cx = 10;
++	size_t i;
++	for (i = 0; i < NUM_RADII; ++i) {
++		int r = _radii[i];
++		_radiusX[i] = cx;
++		for (y = 0; y < r * 2; ++y) {
++			for (x = 0; x < r * 2; ++x) {
++				int hits = 0;
++				int sx, sy;
++				for (sy = 0; sy < 4; ++sy) {
++					for (sx = 0; sx < 4; ++sx) {
++						float fx = x + (sx + 0.5f) / 4.f - r;
++						float fy = y + (sy + 0.5f) / 4.f - r;
++						if (fx * fx + fy * fy <= (float) (r * r)) {
++							++hits;
++						}
++					}
++				}
++				pix[(RADIUS_Y + y) * ATLAS_SIZE + cx + x] = _texel(255, 255, 255, hits * 255 / 16);
++			}
++		}
++		cx += r * 2 + 2;
++	}
++
++	// Tab: rounded on one side only, with a light edge and a soft outline
++	for (y = 0; y < TAB_H; ++y) {
++		for (x = 0; x < TAB_W; ++x) {
++			float r = 0, g = 0, b = 0, a = 0;
++			int sx, sy;
++			for (sy = 0; sy < 4; ++sy) {
++				for (sx = 0; sx < 4; ++sx) {
++					float fx = x + (sx + 0.5f) / 4.f;
++					float fy = y + (sy + 0.5f) / 4.f;
++					u32 c = 0;
++					float alpha = 0;
++					if (_inRoundRect(fx, fy, -50, 4, TAB_W - 4, 100, TAB_R - 2)) {
++						c = _mix(0x8A8A8A, 0x646464, (fy - 4) / (TAB_H - 4));
++						alpha = 1;
++					} else if (_inRoundRect(fx, fy, -50, 2, TAB_W - 2, 100, TAB_R)) {
++						c = 0xC4C4C4;
++						alpha = 1;
++					} else if (_inRoundRect(fx, fy, -50, 0, TAB_W, 100, TAB_R + 2)) {
++						alpha = 0.18f;
++					}
++					r += ((c >> 16) & 0xFF) * alpha;
++					g += ((c >> 8) & 0xFF) * alpha;
++					b += (c & 0xFF) * alpha;
++					a += alpha;
++				}
++			}
++			if (a > 0) {
++				pix[(TAB_Y + y) * ATLAS_SIZE + x] = _texel(r / a, g / a, b / a, a * 255 / 16);
++			}
++		}
++	}
++
++	for (y = 0; y < STRIP_H; ++y) {
++		u32 rest = _mix(0x15161E, 0x292A38, sinf(y * M_PI / (STRIP_H - 1)));
++		for (x = 0; x < 4; ++x) {
++			pix[(STRIP_Y + y) * ATLAS_SIZE + REST_X + x] = _texel(rest >> 16, rest >> 8, rest, 255);
++		}
++	}
++
++	for (y = 0; y < CHECK_SIZE; ++y) {
++		for (x = 0; x < CHECK_SIZE; ++x) {
++			u32 c = ((x / CHECK_CELL) + (y / CHECK_CELL)) & 1 ? 0xCFD6D9 : 0xE3E8EA;
++			u32 night = ((x / CHECK_CELL) + (y / CHECK_CELL)) & 1 ? 0x22262B : 0x1B1E23;
++			pix[(CHECK_Y + y) * ATLAS_SIZE + CHECK_X + x] = _texel(c >> 16, c >> 8, c, 255);
++			pix[(CHECK_Y + y) * ATLAS_SIZE + CHECK_NIGHT_X + x] = _texel(night >> 16, night >> 8, night, 255);
++		}
++	}
++
++	// Skins
++	int skin;
++	for (skin = 0; skin < SKIN_MAX; ++skin) {
++		const struct SkinDef* def = &_skins[skin];
++		for (y = 0; y < SKIN_H; ++y) {
++			for (x = 0; x < SKIN_W; ++x) {
++				float r = 0, g = 0, b = 0, a = 0;
++				int sx, sy;
++				for (sy = 0; sy < 4; ++sy) {
++					for (sx = 0; sx < 4; ++sx) {
++						float fx = x + (sx + 0.5f) / 4.f;
++						float fy = y + (sy + 0.5f) / 4.f;
++						if (!_inRoundRect(fx, fy, 0, 0, SKIN_W, SKIN_H, SKIN_R)) {
++							continue;
++						}
++						u32 c;
++						if (_inRoundRect(fx, fy, 1, 1, SKIN_W - 1, SKIN_H - 1.5f, SKIN_R - 1)) {
++							float t = (fy - 1) / (SKIN_H - 2.5f);
++							int stop = 0;
++							while (stop < 3 && t > def->stops[stop + 1].at) {
++								++stop;
++							}
++							c = _mix(def->stops[stop].color, def->stops[stop + 1].color,
++							         (t - def->stops[stop].at) / (def->stops[stop + 1].at - def->stops[stop].at));
++							if (fy < 2 && def->highlight > 0) {
++								c = _mix(c, 0xFFFFFF, def->highlight);
++							}
++						} else {
++							c = _mix(def->edgeTop, def->edgeBottom, (fy - SKIN_H * 0.6f) / (SKIN_H * 0.3f));
++						}
++						c = _mix(c, 0, def->darken);
++						r += (c >> 16) & 0xFF;
++						g += (c >> 8) & 0xFF;
++						b += c & 0xFF;
++						a += 1;
++					}
++				}
++				if (a > 0) {
++					pix[(SKIN_Y + y) * ATLAS_SIZE + skin * SKIN_STRIDE + x] = _texel(r / a, g / a, b / a, a * 255 / 16);
++				}
++			}
++		}
++	}
++
++	// Soft shadow
++	for (y = 0; y < SHADOW_SIZE; ++y) {
++		for (x = 0; x < SHADOW_SIZE; ++x) {
++			int level;
++			float alpha = 0;
++			for (level = 0; level <= SHADOW_SPREAD; ++level) {
++				if (_inRoundRect(x + 0.5f, y + 0.5f, level, level, SHADOW_SIZE - level, SHADOW_SIZE - level, SKIN_R + SHADOW_SPREAD - level)) {
++					alpha += 0.36f / (SHADOW_SPREAD + 1);
++				}
++			}
++			pix[(SHADOW_Y + y) * ATLAS_SIZE + SHADOW_X + x] = _texel(0x20, 0x28, 0x32, alpha * 255);
++		}
++	}
++
++	// Selection glow ring (white, tinted when drawn)
++	for (y = 0; y < GLOW_SIZE; ++y) {
++		for (x = 0; x < GLOW_SIZE; ++x) {
++			int hits = 0;
++			int sx, sy;
++			for (sy = 0; sy < 4; ++sy) {
++				for (sx = 0; sx < 4; ++sx) {
++					float fx = x + (sx + 0.5f) / 4.f;
++					float fy = y + (sy + 0.5f) / 4.f;
++					if (_inRoundRect(fx, fy, 0, 0, GLOW_SIZE, GLOW_SIZE, GLOW_R) &&
++					    !_inRoundRect(fx, fy, GLOW_INSET, GLOW_INSET, GLOW_SIZE - GLOW_INSET, GLOW_SIZE - GLOW_INSET, GLOW_R - GLOW_INSET)) {
++						++hits;
++					}
++				}
++			}
++			pix[(GLOW_Y + y) * ATLAS_SIZE + GLOW_X + x] = _texel(255, 255, 255, hits * 255 / 16);
++		}
++	}
++
++	for (x = 0; x < ICON_MAX; ++x) {
++		_copyIcon(pix, _iconsSmall[x], ICON_SIZE, x * ICON_CELL + 1, ICON_Y + 1);
++	}
++	for (x = 0; x < ICON_BIG_MAX; ++x) {
++		_copyIcon(pix, _iconsBig[x], ICON_BIG, x * BIG_CELL + 1, BIG_Y + 1);
++	}
++
++	if (!C3D_TexInitVRAM(&vc.atlas, ATLAS_SIZE, ATLAS_SIZE, GPU_RGBA8)) {
++		linearFree(pix);
++		return false;
++	}
++	C3D_TexSetFilter(&vc.atlas, GPU_LINEAR, GPU_LINEAR);
++	C3D_TexSetWrap(&vc.atlas, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
++
++	GSPGPU_FlushDataCache(pix, ATLAS_SIZE * ATLAS_SIZE * sizeof(u32));
++	C3D_SyncDisplayTransfer(
++			pix, GX_BUFFER_DIM(ATLAS_SIZE, ATLAS_SIZE),
++			vc.atlas.data, GX_BUFFER_DIM(ATLAS_SIZE, ATLAS_SIZE),
++			GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) |
++				GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGBA8) |
++				GX_TRANSFER_OUT_TILED(1) | GX_TRANSFER_FLIP_VERT(1));
++	linearFree(pix);
++	vc.atlasInit = true;
++	return true;
++}
++
++// ---------------------------------------------------------------------------
++// Drawing primitives
++// ---------------------------------------------------------------------------
++static void _solid(int x, int y, int w, int h, u32 color) {
++	if (w <= 0 || h <= 0) {
++		return;
++	}
++	ctrActivateTexture(&vc.atlas);
++	ctrAddRectEx(color, x, y, w, h, SOLID_U, SOLID_V, 4, 4, 0);
++}
++
++static void _round(int x, int y, int w, int h, int r, u32 color) {
++	if (w <= 0 || h <= 0) {
++		return;
++	}
++	if (r * 2 > w) {
++		r = w / 2;
++	}
++	if (r * 2 > h) {
++		r = h / 2;
++	}
++	int index = -1;
++	size_t i;
++	for (i = 0; i < NUM_RADII; ++i) {
++		if (_radii[i] <= r) {
++			index = i;
++		}
++	}
++	if (index < 0) {
++		_solid(x, y, w, h, color);
++		return;
++	}
++	r = _radii[index];
++	int u = _radiusX[index];
++	int v = RADIUS_Y;
++	ctrActivateTexture(&vc.atlas);
++	ctrAddRectEx(color, x, y, r, r, u, v, r, r, 0);
++	ctrAddRectEx(color, x + w - r, y, r, r, u + r, v, r, r, 0);
++	ctrAddRectEx(color, x, y + h - r, r, r, u, v + r, r, r, 0);
++	ctrAddRectEx(color, x + w - r, y + h - r, r, r, u + r, v + r, r, r, 0);
++	if (w > r * 2) {
++		ctrAddRectEx(color, x + r, y, w - r * 2, r, SOLID_U, SOLID_V, 4, 4, 0);
++		ctrAddRectEx(color, x + r, y + h - r, w - r * 2, r, SOLID_U, SOLID_V, 4, 4, 0);
++	}
++	if (h > r * 2) {
++		ctrAddRectEx(color, x, y + r, w, h - r * 2, SOLID_U, SOLID_V, 4, 4, 0);
++	}
++}
++
++static void _slice(u32 color, int sx, int sy, int sw, int sh, int cap, int x, int y, int w, int h) {
++	if (cap * 2 > w) {
++		cap = w / 2;
++	}
++	if (cap * 2 > h) {
++		cap = h / 2;
++	}
++	int cw = sw - cap * 2;
++	int ch = sh - cap * 2;
++	int dw = w - cap * 2;
++	int dh = h - cap * 2;
++	ctrActivateTexture(&vc.atlas);
++	ctrAddRectEx(color, x, y, cap, cap, sx, sy, cap, cap, 0);
++	ctrAddRectEx(color, x + w - cap, y, cap, cap, sx + sw - cap, sy, cap, cap, 0);
++	ctrAddRectEx(color, x, y + h - cap, cap, cap, sx, sy + sh - cap, cap, cap, 0);
++	ctrAddRectEx(color, x + w - cap, y + h - cap, cap, cap, sx + sw - cap, sy + sh - cap, cap, cap, 0);
++	if (dw > 0) {
++		ctrAddRectEx(color, x + cap, y, dw, cap, sx + cap, sy, cw, cap, 0);
++		ctrAddRectEx(color, x + cap, y + h - cap, dw, cap, sx + cap, sy + sh - cap, cw, cap, 0);
++	}
++	if (dh > 0) {
++		ctrAddRectEx(color, x, y + cap, cap, dh, sx, sy + cap, cap, ch, 0);
++		ctrAddRectEx(color, x + w - cap, y + cap, cap, dh, sx + sw - cap, sy + cap, cap, ch, 0);
++		if (dw > 0) {
++			ctrAddRectEx(color, x + cap, y + cap, dw, dh, sx + cap, sy + cap, cw, ch, 0);
++		}
++	}
++}
++
++static void _skin(enum Skin skin, int x, int y, int w, int h) {
++	if (skin <= SKIN_RECESS && vc.opts[OPT_NIGHT]) {
++		skin += SKIN_NIGHT;
++	}
++	_slice(0xFFFFFFFF, skin * SKIN_STRIDE, SKIN_Y, SKIN_W, SKIN_H, SKIN_CAP, x, y, w, h);
++}
++
++static void _shadow(int x, int y, int w, int h) {
++	const int s = SHADOW_SPREAD - 1;
++	_slice(0xFFFFFFFF, SHADOW_X, SHADOW_Y, SHADOW_SIZE, SHADOW_SIZE, SKIN_R + SHADOW_SPREAD, x - s, y - s + 3, w + s * 2, h + s * 2);
++}
++
++static void _ring(int x, int y, int w, int h, u32 color) {
++	_slice(color, GLOW_X, GLOW_Y, GLOW_SIZE, GLOW_SIZE, GLOW_R + 1, x - 3, y - 3, w + 6, h + 6);
++}
++
++// The green cursor, gently pulsing
++static void _focusRing(int x, int y, int w, int h) {
++	float pulse = 0.5f + 0.5f * sinf((osGetTime() % 1200) * 2 * M_PI / 1200);
++	_slice(HEXA(0xA0FAA0, (int) (70 + pulse * 130)), GLOW_X, GLOW_Y, GLOW_SIZE, GLOW_SIZE, GLOW_R + 1, x - 5, y - 5, w + 10, h + 10);
++	_slice(C_FOCUS, GLOW_X, GLOW_Y, GLOW_SIZE, GLOW_SIZE, GLOW_R + 1, x - 4, y - 4, w + 8, h + 8);
++}
++
++static void _icon(enum Icon icon, int x, int y, u32 color) {
++	ctrActivateTexture(&vc.atlas);
++	ctrAddRectEx(color, x, y, ICON_SIZE, ICON_SIZE, icon * ICON_CELL + 1, ICON_Y + 1, ICON_SIZE, ICON_SIZE, 0);
++}
++
++static void _iconBig(enum Icon icon, int x, int y, u32 color) {
++	ctrActivateTexture(&vc.atlas);
++	ctrAddRectEx(color, x, y, ICON_BIG, ICON_BIG, icon * BIG_CELL + 1, BIG_Y + 1, ICON_BIG, ICON_BIG, 0);
++}
++
++static void _background(void) {
++	ctrActivateTexture(&vc.atlas);
++	int x, y;
++	for (y = 0; y < SCREEN_H; y += CHECK_SIZE) {
++		for (x = 0; x < SCREEN_W; x += CHECK_SIZE) {
++			ctrAddRectEx(0xFFFFFFFF, x, y, CHECK_SIZE, CHECK_SIZE, vc.opts[OPT_NIGHT] ? CHECK_NIGHT_X : CHECK_X, CHECK_Y, CHECK_SIZE, CHECK_SIZE, 0);
++		}
++	}
++}
++
++// ---------------------------------------------------------------------------
++// Text (system font)
++// ---------------------------------------------------------------------------
++enum Align {
++	ALIGN_LEFT,
++	ALIGN_CENTER,
++	ALIGN_RIGHT,
++};
++
++static void _fontInit(void) {
++	fontEnsureMapped();
++	vc.font = fontGetSystemFont();
++	TGLP_s* glyphInfo = fontGetGlyphInfo(vc.font);
++	vc.cellHeight = glyphInfo->cellHeight;
++	vc.fontSheets = calloc(glyphInfo->nSheets, sizeof(*vc.fontSheets));
++	int i;
++	for (i = 0; i < glyphInfo->nSheets; ++i) {
++		C3D_Tex* tex = &vc.fontSheets[i];
++		tex->data = fontGetGlyphSheetTex(vc.font, i);
++		tex->fmt = glyphInfo->sheetFmt;
++		tex->size = glyphInfo->sheetSize;
++		tex->width = glyphInfo->sheetWidth;
++		tex->height = glyphInfo->sheetHeight;
++		tex->param = GPU_TEXTURE_MAG_FILTER(GPU_LINEAR) | GPU_TEXTURE_MIN_FILTER(GPU_LINEAR) | GPU_TEXTURE_WRAP_S(GPU_CLAMP_TO_EDGE) | GPU_TEXTURE_WRAP_T(GPU_CLAMP_TO_EDGE);
++	}
++}
++
++static const char* _utf8Next(const char* s, uint32_t* cp) {
++	const unsigned char* u = (const unsigned char*) s;
++	if (u[0] < 0x80) {
++		*cp = u[0];
++		return s + 1;
++	}
++	if ((u[0] & 0xE0) == 0xC0 && u[1]) {
++		*cp = ((u[0] & 0x1F) << 6) | (u[1] & 0x3F);
++		return s + 2;
++	}
++	if ((u[0] & 0xF0) == 0xE0 && u[1] && u[2]) {
++		*cp = ((u[0] & 0x0F) << 12) | ((u[1] & 0x3F) << 6) | (u[2] & 0x3F);
++		return s + 3;
++	}
++	if ((u[0] & 0xF8) == 0xF0 && u[1] && u[2] && u[3]) {
++		*cp = ((u[0] & 0x07) << 18) | ((u[1] & 0x3F) << 12) | ((u[2] & 0x3F) << 6) | (u[3] & 0x3F);
++		return s + 4;
++	}
++	*cp = '?';
++	return s + 1;
++}
++
++static float _textWidth(const char* text, float px) {
++	float scale = px / vc.cellHeight;
++	float width = 0;
++	while (*text) {
++		uint32_t cp;
++		text = _utf8Next(text, &cp);
++		int index = fontGlyphIndexFromCodePoint(vc.font, cp);
++		if (index < 0) {
++			continue;
++		}
++		fontGlyphPos_s data;
++		fontCalcGlyphPos(&data, vc.font, index, 0, scale, scale);
++		width += data.xAdvance + px * TRACKING;
++	}
++	return width;
++}
++
++// y is the vertical center of the line
++static void _text(const char* text, float x, float y, float px, u32 color, enum Align align) {
++	float scale = px / vc.cellHeight;
++	if (align != ALIGN_LEFT) {
++		float w = _textWidth(text, px);
++		x -= align == ALIGN_CENTER ? w / 2 : w;
++	}
++	float penX = floorf(x + 0.5f);
++	float penY = floorf(y - px * 0.5f + 1.5f);
++	while (*text) {
++		uint32_t cp;
++		text = _utf8Next(text, &cp);
++		int index = fontGlyphIndexFromCodePoint(vc.font, cp);
++		if (index < 0) {
++			continue;
++		}
++		fontGlyphPos_s data;
++		fontCalcGlyphPos(&data, vc.font, index, GLYPH_POS_CALC_VTXCOORD, scale, scale);
++		C3D_Tex* tex = &vc.fontSheets[data.sheetIndex];
++		ctrActivateTexture(tex);
++		float left = penX + data.vtxcoord.left;
++		float top = penY + data.vtxcoord.top;
++		float right = penX + data.vtxcoord.right;
++		float bottom = penY + data.vtxcoord.bottom;
++		ctrAddRectF(color, left, bottom, right - left, top - bottom,
++		            tex->width * data.texcoord.left, tex->height * data.texcoord.bottom,
++		            tex->width * (data.texcoord.right - data.texcoord.left),
++		            tex->height * (data.texcoord.top - data.texcoord.bottom));
++		penX += data.xAdvance + px * TRACKING;
++	}
++}
++
++// ---------------------------------------------------------------------------
++// Touch handling (immediate mode)
++// ---------------------------------------------------------------------------
++static bool _inRect(int px, int py, int x, int y, int w, int h) {
++	return px >= x && py >= y && px < x + w && py < y + h;
++}
++
++static void _resetTouch(void) {
++	vc.clicked = false;
++	if (hidKeysHeld() & KEY_TOUCH) {
++		vc.touchHeld = true;
++		vc.pressConsumed = true;
++	} else {
++		vc.touchHeld = false;
++		vc.pressConsumed = false;
++	}
++}
++
++// Ignores the touch in progress and new ones for a moment, so a double tap on
++// one screen can't hit whatever sits at the same place on the next
++static void _dropTouch(void) {
++	_resetTouch();
++	vc.touchGuard = TOUCH_GUARD_FRAMES;
++}
++
++static void _pollTouch(void) {
++	u32 held = hidKeysHeld();
++	vc.clicked = false;
++	if (vc.savedFrames > 0) {
++		--vc.savedFrames;
++	}
++	if (vc.loadedFrames > 0) {
++		--vc.loadedFrames;
++	}
++	if (vc.touchGuard > 0) {
++		--vc.touchGuard;
++	}
++	if (held & KEY_TOUCH) {
++		touchPosition pos;
++		hidTouchRead(&pos);
++		if (!vc.touchHeld) {
++			vc.touchHeld = true;
++			vc.pressConsumed = vc.touchGuard > 0;
++			vc.pressX = pos.px;
++			vc.pressY = pos.py;
++		}
++		vc.curX = pos.px;
++		vc.curY = pos.py;
++	} else {
++		if (vc.touchHeld && !vc.pressConsumed) {
++			vc.clicked = true;
++		}
++		vc.touchHeld = false;
++	}
++}
++
++static bool _pressed(int x, int y, int w, int h) {
++	return vc.touchHeld && !vc.pressConsumed && _inRect(vc.pressX, vc.pressY, x, y, w, h) && _inRect(vc.curX, vc.curY, x, y, w, h);
++}
++
++static bool _click(int x, int y, int w, int h) {
++	if (!vc.clicked) {
++		return false;
++	}
++	if (_inRect(vc.pressX, vc.pressY, x, y, w, h) && _inRect(vc.curX, vc.curY, x, y, w, h)) {
++		vc.clicked = false;
++		vc.wakeFrames = WAKE_FRAMES;
++		return true;
++	}
++	return false;
++}
++
++// ---------------------------------------------------------------------------
++// Widgets
++// ---------------------------------------------------------------------------
++// Errors only: everything that works shows on the control itself
++static void _toast(const char* format, ...) {
++	va_list args;
++	va_start(args, format);
++	vsnprintf(vc.toast, sizeof(vc.toast), format, args);
++	va_end(args);
++	vc.toastFrames = TOAST_FRAMES;
++}
++
++static void _drawToast(void) {
++	if (vc.toastFrames <= 0) {
++		return;
++	}
++	--vc.toastFrames;
++	float w = _textWidth(vc.toast, 15) + 28;
++	int x = (SCREEN_W - (int) w) / 2;
++	_shadow(x, 100, (int) w, 40);
++	_skin(SKIN_BUTTON, x, 100, (int) w, 40);
++	_text(vc.toast, SCREEN_W / 2, 120, 15, C_TEXT, ALIGN_CENTER);
++}
++
++// Centered text, made smaller when it doesn't fit
++static void _label(const char* text, int cx, int cy, float px, u32 color, float maxWidth) {
++	float w = _textWidth(text, px);
++	if (w > maxWidth) {
++		px *= maxWidth / w;
++	}
++	_text(text, cx, cy, px, color, ALIGN_CENTER);
++}
++
++// Two centered lines at one size, small enough for the longer one
++static void _label2(const char* line1, const char* line2, int cx, int cy, float px, u32 color, float maxWidth) {
++	float w = fmaxf(_textWidth(line1, px), _textWidth(line2, px));
++	if (w > maxWidth) {
++		px *= maxWidth / w;
++	}
++	float pitch = px * 0.9f;
++	_text(line1, cx, cy - pitch / 2, px, color, ALIGN_CENTER);
++	_text(line2, cx, cy + pitch / 2, px, color, ALIGN_CENTER);
++}
++
++static void _labelLeft(const char* text, int x, int cy, float px, u32 color, float maxWidth) {
++	float w = _textWidth(text, px);
++	if (w > maxWidth) {
++		px *= maxWidth / w;
++	}
++	_text(text, x, cy, px, color, ALIGN_LEFT);
++}
++
++static void _dots(int x, int y, int w) {
++	ctrActivateTexture(&vc.atlas);
++	int i;
++	for (i = 0; i <= w; i += 8) {
++		ctrAddRectF(C_DOT, x + i, y, 2.8f, 2.8f, _radiusX[0], RADIUS_Y, 4, 4);
++	}
++}
++
++// Blue tag with white text
++static void _tag(const char* text, int cx, int cy, int w) {
++	_round(cx - w / 2, cy - 10, w, 20, 5, C_TAG);
++	_label(text, cx, cy, PX_TAG, C_WHITE, w - 8);
++}
++
++static bool _styledButton(int x, int y, int w, int h, enum Skin skin) {
++	bool pressed = _pressed(x, y, w, h);
++	if (!pressed) {
++		_shadow(x, y, w, h);
++	}
++	_skin(pressed ? skin + 1 : skin, x, y + (pressed ? 1 : 0), w, h);
++	return _click(x, y, w, h);
++}
++
++static bool _button(int x, int y, int w, int h, bool enabled) {
++	if (!enabled) {
++		_skin(SKIN_RECESS, x, y, w, h);
++		return false;
++	}
++	return _styledButton(x, y, w, h, SKIN_BUTTON);
++}
++
++// Adds the cursor to a control: the ring when it's here, and A as a tap
++static bool _focusable(int id, int x, int y, int w, int h, bool tapped) {
++	if (vc.focus != id) {
++		return tapped;
++	}
++	_focusRing(x, y, w, h);
++	if (vc.accept) {
++		vc.accept = false;
++		return true;
++	}
++	return tapped;
++}
++
++// The gray tab in a bottom corner of the screen
++static bool _tab(bool right, const char* text) {
++	const int w = 112;
++	const int y = SCREEN_H - TAB_H;
++	int x = right ? SCREEN_W - w : 0;
++	u32 tint = _pressed(x, y, w, TAB_H) ? HEX(0x8C9098) : THEME.tab;
++	ctrActivateTexture(&vc.atlas);
++	if (right) {
++		ctrAddRectEx(tint, x, y, TAB_CAP, TAB_H, TAB_W, TAB_Y, -TAB_CAP, TAB_H, 0);
++		ctrAddRectEx(tint, x + TAB_CAP, y, w - TAB_CAP, TAB_H, 2, TAB_Y, 4, TAB_H, 0);
++	} else {
++		ctrAddRectEx(tint, x, y, w - TAB_CAP, TAB_H, 2, TAB_Y, 4, TAB_H, 0);
++		ctrAddRectEx(tint, x + w - TAB_CAP, y, TAB_CAP, TAB_H, TAB_W - TAB_CAP, TAB_Y, TAB_CAP, TAB_H, 0);
++	}
++	_label(text, x + w / 2 + (right ? 4 : -4), y + 18, PX_TAB, C_WHITE, w - 30);
++	return _click(x, y, w, TAB_H);
++}
++
++// Bare arrow with a larger touch area around it
++static bool _arrow(int x, int y, int w, int h, bool right, u32 color) {
++	bool pressed = _pressed(x, y, w, h);
++	_icon(right ? ICON_RIGHT : ICON_LEFT, x + (w - ICON_SIZE) / 2 + (pressed ? (right ? 2 : -2) : 0), y + (h - ICON_SIZE) / 2, color);
++	return _click(x, y, w, h);
++}
++
++static void _thumb(int slot, int x, int y, int w, int h) {
++	struct VCSlot* s = &vc.slots[slot];
++	if (s->exists && s->hasThumb) {
++		_solid(x - 1, y - 1, w + 2, h + 2, C_EDGE);
++		ctrActivateTexture(&s->tex);
++		ctrAddRectEx(0xFFFFFFFF, x, y, w, h, 0, 0, s->w, s->h, 0);
++	} else {
++		_solid(x - 1, y - 1, w + 2, h + 2, C_FAINT);
++		_solid(x, y, w, h, C_RECESS);
++	}
++}
++
++// ---------------------------------------------------------------------------
++// Save slots
++// ---------------------------------------------------------------------------
++static void _formatTime(time_t t, char* out, size_t size) {
++	struct tm* tm = gmtime(&t);
++	if (!tm) {
++		strlcpy(out, "", size);
++		return;
++	}
++	snprintf(out, size, "%02d/%02d \xC2\xB7 %02d:%02d", tm->tm_mon + 1, tm->tm_mday, tm->tm_hour, tm->tm_min);
++}
++
++static void _refreshSlot(int i, bool justSaved) {
++	struct VCSlot* s = &vc.slots[i];
++	struct mCore* core = vc.runner->core;
++	s->exists = false;
++	s->hasThumb = false;
++	s->date[0] = '\0';
++	if (!core) {
++		return;
++	}
++	struct VFile* vf = mCoreGetState(core, i + 1, false);
++	if (!vf) {
++		return;
++	}
++	s->exists = true;
++
++	if (vc.thumbBuffer && isPNG(vf)) {
++		png_structp png = PNGReadOpen(vf, PNG_HEADER_BYTES);
++		png_infop info = png_create_info_struct(png);
++		png_infop end = png_create_info_struct(png);
++		bool success = png && info && end && PNGReadHeader(png, info);
++		unsigned w = 0, h = 0;
++		if (success) {
++			w = png_get_image_width(png, info);
++			h = png_get_image_height(png, info);
++			success = w > 0 && h > 0 && w <= 256 && h <= 160;
++		}
++		if (success) {
++			memset(vc.thumbBuffer, 0, 256 * 160 * sizeof(mColor));
++			success = PNGReadPixels(png, info, vc.thumbBuffer, w, h, 256);
++		}
++		if (success) {
++			PNGReadFooter(png, end);
++		}
++		PNGReadClose(png, info, end);
++		if (success) {
++			if (!s->texInit) {
++				s->texInit = C3D_TexInit(&s->tex, 256, 256, GPU_RGB565);
++				if (s->texInit) {
++					C3D_TexSetFilter(&s->tex, GPU_LINEAR, GPU_LINEAR);
++					C3D_TexSetWrap(&s->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
++				}
++			}
++			if (s->texInit) {
++				GSPGPU_FlushDataCache(vc.thumbBuffer, 256 * 160 * sizeof(mColor));
++				C3D_SyncDisplayTransfer(
++						(u32*) vc.thumbBuffer, GX_BUFFER_DIM(256, 160),
++						s->tex.data, GX_BUFFER_DIM(256, 256),
++						GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGB565) |
++							GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB565) |
++							GX_TRANSFER_OUT_TILED(1) | GX_TRANSFER_FLIP_VERT(1));
++				s->hasThumb = true;
++				s->w = w;
++				s->h = h;
++			}
++		}
++	}
++	// The state carries its own creation time; file times aren't reliable
++	struct mStateExtdata extdata;
++	mStateExtdataInit(&extdata);
++	struct mStateExtdataItem item;
++	vf->seek(vf, 0, SEEK_SET);
++	if (mCoreExtractExtdata(core, vf, &extdata) && mStateExtdataGet(&extdata, EXTDATA_META_TIME, &item) && item.size == sizeof(uint64_t)) {
++		uint64_t usec;
++		memcpy(&usec, item.data, sizeof(usec));
++		_formatTime((time_t) (usec / 1000000ULL), s->date, sizeof(s->date));
++	} else if (justSaved) {
++		_formatTime(time(NULL), s->date, sizeof(s->date));
++	}
++	mStateExtdataDeinit(&extdata);
++	vf->close(vf);
++}
++
++static void _refreshAllSlots(void) {
++	int i;
++	for (i = 0; i < NUM_SLOTS; ++i) {
++		_refreshSlot(i, false);
++	}
++}
++
++static void _setSlot(int slot) {
++	vc.slot = (slot + NUM_SLOTS) % NUM_SLOTS;
++	vc.armed = ACT_NONE;
++	vc.dirty = true;
++}
++
++static void _saveSlot(int i) {
++	struct mCore* core = vc.runner->core;
++	if (core && mCoreSaveState(core, i + 1, SAVESTATE_SCREENSHOT | SAVESTATE_SAVEDATA | SAVESTATE_RTC | SAVESTATE_METADATA)) {
++		_refreshSlot(i, true);
++		vc.armed = ACT_NONE;
++		vc.savedFrames = DONE_FRAMES;
++	} else {
++		_toast("Couldn't save Slot %i", i + 1);
++	}
++}
++
++static bool _loadSlot(int i) {
++	struct mCore* core = vc.runner->core;
++	if (!core || !vc.slots[i].exists) {
++		return false;
++	}
++	if (mCoreLoadState(core, i + 1, SAVESTATE_SCREENSHOT | SAVESTATE_RTC)) {
++		return true;
++	}
++	_toast("Couldn't load Slot %i", i + 1);
++	return false;
++}
++
++static void _deleteSlot(int i) {
++	struct mCore* core = vc.runner->core;
++	if (!core || !vc.slots[i].exists) {
++		return;
++	}
++	mCoreDeleteState(core, i + 1);
++	vc.armed = ACT_NONE;
++	_refreshSlot(i, false);
++}
++
++// ---------------------------------------------------------------------------
++// Settings
++// ---------------------------------------------------------------------------
++static void _applySettings(void) {
++	if (vc.host.applyVideo) {
++		vc.host.applyVideo(vc.opts[OPT_SCREEN_SIZE], vc.opts[OPT_FILTER], vc.opts[OPT_GHOSTING]);
++	}
++}
++
++// Reads key=value lines. The game's own code and save type come only from the
++// CIA; everything else can also come from the file kept on the SD card.
++static bool _readSettings(const char* path, bool fromCia) {
++	FILE* f = fopen(path, "r");
++	if (!f) {
++		return false;
++	}
++	char line[128];
++	char code[8] = "";
++	char savetype[16] = "";
++	bool current = true;
++	while (fgets(line, sizeof(line), f)) {
++		line[strcspn(line, "\r\n")] = '\0';
++		char* value = strchr(line, '=');
++		if (line[0] == '#' || !value) {
++			continue;
++		}
++		*value++ = '\0';
++		if (!strcmp(line, "stamp")) {
++			if (fromCia) {
++				strlcpy(vc.stamp, value, sizeof(vc.stamp));
++			} else if (strcmp(vc.stamp, value)) {
++				// Left by an earlier build of this CIA: its new settings win
++				current = false;
++				break;
++			}
++			continue;
++		}
++		if (fromCia && !strcmp(line, "code")) {
++			strlcpy(code, value, sizeof(code));
++			continue;
++		}
++		if (fromCia && !strcmp(line, "savetype")) {
++			strlcpy(savetype, value, sizeof(savetype));
++			continue;
++		}
++		int number = atoi(value);
++		if (!strcmp(line, "slot") && number >= 0 && number < NUM_SLOTS) {
++			vc.slot = number;
++		} else if (!strcmp(line, "resting")) {
++			vc.resting = number != 0;
++		}
++		int i;
++		for (i = 0; i < OPT_MAX; ++i) {
++			if (!strcmp(line, _optionKeys[i]) && number >= 0 && number < _optionCounts[i]) {
++				vc.opts[i] = number;
++			}
++		}
++	}
++	fclose(f);
++	if (fromCia && strlen(code) == 4) {
++		char section[16];
++		snprintf(section, sizeof(section), "override.%s", code);
++		struct Configuration* overrides = mCoreConfigGetOverrides(&vc.runner->config);
++		if (savetype[0]) {
++			ConfigurationSetValue(overrides, section, "savetype", savetype);
++		} else {
++			ConfigurationClearValue(overrides, section, "savetype");
++		}
++	}
++	return current;
++}
++
++// Each game keeps its own settings next to its saves
++static void _loadSettings(void) {
++	memcpy(vc.opts, _optionDefaults, sizeof(vc.opts));
++	_readSettings("romfs:/vc.ini", true);
++
++	char name[128] = "";
++	FILE* f = fopen("romfs:/filename", "r");
++	if (f) {
++		if (fgets(name, sizeof(name), f)) {
++			name[strcspn(name, "\r\n")] = '\0';
++		}
++		fclose(f);
++	}
++	char* dot = strrchr(name, '.');
++	if (dot) {
++		*dot = '\0';
++	}
++	const char* dir = mCoreConfigGetValue(&vc.runner->config, "savestatePath");
++	if (!dir || !name[0]) {
++		return;
++	}
++	snprintf(vc.settingsPath, sizeof(vc.settingsPath), "sdmc:%s/%s.vc", dir, name);
++
++	int opts[OPT_MAX];
++	int slot = vc.slot;
++	bool resting = vc.resting;
++	memcpy(opts, vc.opts, sizeof(opts));
++	if (!_readSettings(vc.settingsPath, false)) {
++		memcpy(vc.opts, opts, sizeof(vc.opts));
++		vc.slot = slot;
++		vc.resting = resting;
++	}
++}
++
++static void _saveSettings(void) {
++	if (!vc.dirty || !vc.settingsPath[0]) {
++		return;
++	}
++	FILE* f = fopen(vc.settingsPath, "w");
++	if (!f) {
++		return;
++	}
++	fprintf(f, "stamp=%s\nslot=%i\nresting=%i\n", vc.stamp, vc.slot, vc.resting);
++	int i;
++	for (i = 0; i < OPT_MAX; ++i) {
++		fprintf(f, "%s=%i\n", _optionKeys[i], vc.opts[i]);
++	}
++	if (fclose(f) == 0) {
++		vc.dirty = false;
++	}
++}
++
++static void _setOption(int option, int delta) {
++	int count = _optionCounts[option];
++	vc.opts[option] = (vc.opts[option] + delta + count) % count;
++	vc.dirty = true;
++	_applySettings();
++}
++
++static void _setBacklight(bool on) {
++	if (!vc.lcdInit || on == vc.backlightOn) {
++		return;
++	}
++	if (on) {
++		GSPLCD_PowerOnBacklight(GSPLCD_SCREEN_BOTTOM);
++	} else {
++		GSPLCD_PowerOffBacklight(GSPLCD_SCREEN_BOTTOM);
++	}
++	vc.backlightOn = on;
++}
++
++// ---------------------------------------------------------------------------
++// Confirming
++//
++// Anything that loses something asks on its own button: the first tap arms it
++// for ARM_MS, and tapping again in that time does it. One action is armed at a
++// time. Picking another slot or changing what a slot holds disarms.
++// ---------------------------------------------------------------------------
++static int _armedLeft(enum Action action) {
++	if (vc.armed != action) {
++		return 0;
++	}
++	u64 now = osGetTime();
++	if (now >= vc.armedUntil || vc.armedUntil - now > ARM_MS) {
++		vc.armed = ACT_NONE;
++		return 0;
++	}
++	return vc.armedUntil - now;
++}
++
++static bool _confirmed(enum Action action) {
++	if (_armedLeft(action) > 0) {
++		return true;
++	}
++	vc.loadedFrames = 0;
++	vc.armedByKey = false;
++	vc.armed = action;
++	vc.armedUntil = osGetTime() + ARM_MS;
++	return false;
++}
++
++static void _tapLoad(void) {
++	if (!vc.slots[vc.slot].exists || !_confirmed(ACT_LOAD)) {
++		return;
++	}
++	// Stays armed, so a hard section can be retried without being asked again
++	if (_loadSlot(vc.slot)) {
++		vc.loadedFrames = DONE_FRAMES;
++		if (vc.paused) {
++			vc.requestResume = true;
++		}
++	}
++}
++
++static void _tapCreate(void) {
++	if (vc.slots[vc.slot].exists && !_confirmed(ACT_CREATE)) {
++		return;
++	}
++	_saveSlot(vc.slot);
++}
++
++static void _tapReset(void) {
++	if (_confirmed(ACT_RESET)) {
++		vc.armed = ACT_NONE;
++		vc.runner->core->reset(vc.runner->core);
++		vc.requestResume = true;
++	}
++}
++
++static void _tapDelete(void) {
++	if (vc.slots[vc.slot].exists && _confirmed(ACT_DELETE)) {
++		_deleteSlot(vc.slot);
++	}
++}
++
++// Time left to tap again, as a draining bar
++static void _armedBar(enum Action action, int x, int y, int w) {
++	_round(x - 2, y - 2, w + 4, 8, 4, HEXA(0x000000, 0x80));
++	int fill = w * _armedLeft(action) / ARM_MS;
++	if (fill >= 4) {
++		_round(x, y, fill, 4, 2, C_WHITE);
++	}
++}
++
++// ---------------------------------------------------------------------------
++// Screens
++// ---------------------------------------------------------------------------
++#define LEFT_X 8
++#define LEFT_W 164
++#define RIGHT_X 180
++#define RIGHT_W 132
++
++enum MenuItem {
++	MENU_RESUME,
++	MENU_CREATE,
++	MENU_RESET,
++	MENU_LOAD,
++	MENU_SLOTS,
++	MENU_OPTIONS,
++	MENU_MAX
++};
++
++// On the slots screen the cursor is on the grid or on one of the buttons
++enum SlotsItem {
++	SLOTS_GRID = 10,
++	SLOTS_CREATE,
++	SLOTS_LOAD,
++	SLOTS_DELETE,
++};
++
++// Slot picker, thumbnail and Load in one panel
++static void _loadPanel(int x, int y, int w, int h, int thumbW, int focusId) {
++	const int cx = x + w / 2;
++	const int thumbH = thumbW * 2 / 3;
++	const int thumbX = cx - thumbW / 2;
++	const int bodyY = y + 31;
++	const int bodyH = h - 31;
++	const int top = bodyY + thumbH;
++	const int mid = top + (y + h - top) / 2 - 1;
++	struct VCSlot* s = &vc.slots[vc.slot];
++	bool armed = s->exists && _armedLeft(ACT_LOAD) > 0;
++	bool pressed = s->exists && _pressed(x, bodyY, w, bodyH);
++	u32 color = armed ? C_WHITE : C_TEXT;
++	if (!s->exists) {
++		_skin(SKIN_RECESS, x, y, w, h);
++		color = C_FAINT_TEXT;
++	} else {
++		enum Skin skin = armed ? SKIN_PRIMARY : SKIN_BUTTON;
++		if (!pressed) {
++			_shadow(x, y, w, h);
++		}
++		_skin(pressed ? skin + 1 : skin, x, y, w, h);
++	}
++
++	int step = 0;
++	u32 arrow = armed ? C_WHITE : C_ACCENT;
++	if (_arrow(x + 1, y + 1, 32, 30, false, arrow)) {
++		step = -1;
++	}
++	if (_arrow(x + w - 33, y + 1, 32, 30, true, arrow)) {
++		step = 1;
++	}
++	char text[16];
++	snprintf(text, sizeof(text), "Slot %i", vc.slot + 1);
++	_tag(text, cx, y + 16, 64);
++
++	_thumb(vc.slot, thumbX, bodyY, thumbW, thumbH);
++	if (armed) {
++		_armedBar(ACT_LOAD, thumbX + 6, top - 10, thumbW - 12);
++		_label2(vc.loadedFrames > 0 ? "Loaded" : "Are you sure?", "Tap again", cx, mid, PX_TILE, C_WHITE, w - 12);
++	} else if (s->exists) {
++		_solid(thumbX, top - 18, thumbW, 18, HEXA(0x000000, 0xA0));
++		_label(s->date, cx, top - 9, PX_TAG, C_WHITE, thumbW - 8);
++		_label2("Load", "Restore Point", cx, mid, PX_TILE, color, w - 12);
++	} else {
++		_label("Empty", cx, mid, PX_TILE, color, w - 12);
++	}
++
++	bool tapped = _focusable(focusId, x, y, w, h, s->exists && _click(x, bodyY, w, bodyH));
++	if (step) {
++		_setSlot(vc.slot + step);
++	} else if (tapped) {
++		_tapLoad();
++	}
++}
++
++static void _createLabel(int cx, int cy, float px, float maxWidth) {
++	if (_armedLeft(ACT_CREATE) > 0) {
++		_label2("Replace it?", vc.armedByKey ? "ZL again" : "Tap again", cx, cy, px, C_WHITE, maxWidth);
++	} else if (vc.savedFrames > 0) {
++		_label2("Restore Point", "Created", cx, cy, px, C_TEXT, maxWidth);
++	} else {
++		_label2("Create", "Restore Point", cx, cy, px, C_TEXT, maxWidth);
++	}
++}
++
++static void _setResting(bool resting) {
++	vc.resting = resting;
++	vc.armed = ACT_NONE;
++	vc.dirty = true;
++	_saveSettings();
++	_dropTouch();
++}
++
++// Nothing to hit by accident while playing; a tap anywhere brings the controls back
++static void _drawRestScreen(void) {
++	const u32 color = HEX(0xC4C5D0);
++	const char* home = "Return to HOME Menu";
++	ctrActivateTexture(&vc.atlas);
++	ctrAddRectEx(0xFFFFFFFF, 0, 0, SCREEN_W, 206, REST_X + 1, STRIP_Y + 1, 2, STRIP_H - 2, 0);
++	_solid(0, 206, SCREEN_W, 34, HEX(0x0B0B10));
++	_label2("Tap the Touch Screen", "to show the controls.", SCREEN_W / 2, 98, PX_SMALL, color, 300);
++	// Buttons still work here, so say what they did
++	const char* done = vc.savedFrames > 0 ? "Restore Point Created" : vc.zrBoost || vc.ffOn ? "Fast Forward" : NULL;
++	if (_armedLeft(ACT_CREATE) > 0) {
++		char text[48];
++		snprintf(text, sizeof(text), "Replace Slot %i? Press ZL again", vc.slot + 1);
++		_label(text, SCREEN_W / 2, 158, PX_ROW, HEX(0xE0A070), 300);
++		_armedBar(ACT_CREATE, 80, 178, 160);
++	} else if (done) {
++		_label(done, SCREEN_W / 2, 165, PX_ROW, HEX(0xE0A070), 300);
++	}
++	float w = _textWidth(home, PX_ROW);
++	int x = (SCREEN_W - (int) w - ICON_SIZE - 8) / 2;
++	_icon(ICON_HOME, x, 213, HEX(0x9C9DAA));
++	_text(home, x + ICON_SIZE + 8, 223, PX_ROW, HEX(0x9C9DAA), ALIGN_LEFT);
++	if (_click(0, 0, SCREEN_W, SCREEN_H)) {
++		_setResting(false);
++	}
++}
++
++static void _drawGameScreen(void) {
++	if (vc.resting) {
++		_drawRestScreen();
++		return;
++	}
++	_background();
++
++	bool armed = _armedLeft(ACT_CREATE) > 0;
++	bool create = _styledButton(LEFT_X, 8, LEFT_W, 142, armed ? SKIN_PRIMARY : SKIN_BUTTON);
++	_iconBig(ICON_CREATE, LEFT_X + LEFT_W / 2 - ICON_BIG / 2, 34, armed ? C_WHITE : C_ICON_TEAL);
++	_createLabel(LEFT_X + LEFT_W / 2, 98, PX_BODY, LEFT_W - 20);
++	if (armed) {
++		_armedBar(ACT_CREATE, LEFT_X + 20, 134, LEFT_W - 40);
++	}
++	if (create) {
++		_tapCreate();
++	}
++
++	_loadPanel(RIGHT_X, 8, RIGHT_W, 142, 96, -1);
++
++	bool toggled = _styledButton(8, 158, 304, 42, vc.ffOn ? SKIN_PRIMARY : SKIN_BUTTON);
++	_iconBig(ICON_FF, 20, 164, vc.ffOn ? C_WHITE : C_ICON_ORANGE);
++	_label("Fast Forward", 152, 179, PX_BODY, vc.ffOn ? C_WHITE : C_TEXT, 180);
++	_label(vc.ffOn ? "On" : "Off", 280, 179, PX_BODY, vc.ffOn ? C_WHITE : C_TEXT_SOFT, 46);
++	if (toggled) {
++		vc.ffOn = !vc.ffOn;
++	}
++
++	if (_tab(false, "Menu")) {
++		vc.requestPause = true;
++	}
++	if (_tab(true, "Hide")) {
++		_setResting(true);
++	}
++}
++
++static bool _menuButton(int id, enum Icon icon, const char* text, int x, int y, int w, bool primary, u32 iconColor) {
++	bool tapped = _styledButton(x, y, w, 50, primary ? SKIN_PRIMARY : SKIN_BUTTON);
++	_iconBig(icon, x + 9, y + 10, primary ? C_WHITE : iconColor);
++	if (text) {
++		_label(text, x + 44 + (w - 50) / 2, y + 25, PX_SMALL, primary ? C_WHITE : C_TEXT, w - 52);
++	}
++	return _focusable(id, x, y, w, 50, tapped);
++}
++
++static void _drawMenuScreen(void) {
++	const int textX = LEFT_X + 44 + (LEFT_W - 50) / 2;
++	_background();
++
++	if (_menuButton(MENU_RESUME, ICON_RESUME, "Resume Game", LEFT_X, 8, LEFT_W, true, C_WHITE)) {
++		vc.requestResume = true;
++	}
++
++	bool armed = _armedLeft(ACT_CREATE) > 0;
++	bool create = _menuButton(MENU_CREATE, ICON_CREATE, NULL, LEFT_X, 66, LEFT_W, armed, C_ICON_TEAL);
++	_createLabel(textX, armed ? 88 : 91, PX_TILE, LEFT_W - 52);
++	if (armed) {
++		_armedBar(ACT_CREATE, textX - 50, 108, 100);
++	}
++	if (create) {
++		_tapCreate();
++	}
++
++	armed = _armedLeft(ACT_RESET) > 0;
++	bool reset = _menuButton(MENU_RESET, ICON_RESET, armed ? NULL : "Reset", LEFT_X, 124, LEFT_W, armed, C_ICON_RED);
++	if (armed) {
++		_label2("Are you sure?", "Tap again", textX, 146, PX_TILE, C_WHITE, LEFT_W - 52);
++		_armedBar(ACT_RESET, textX - 50, 166, 100);
++	}
++	if (reset) {
++		_tapReset();
++	}
++
++	_loadPanel(RIGHT_X, 8, RIGHT_W, 166, 114, MENU_LOAD);
++
++	if (_menuButton(MENU_SLOTS, ICON_SLOTS, "All Slots", LEFT_X, 182, LEFT_W, false, C_ICON_BLUE)) {
++		vc.screen = SCR_SLOTS;
++		vc.focus = SLOTS_GRID;
++	}
++	if (_menuButton(MENU_OPTIONS, ICON_OPTIONS, "Options", RIGHT_X, 182, RIGHT_W, false, C_ICON_GRAY)) {
++		vc.screen = SCR_OPTIONS;
++		vc.optRow = 0;
++	}
++}
++
++static void _backToMenu(void) {
++	if (vc.screen == SCR_OPTIONS) {
++		_saveSettings();
++	}
++	vc.focus = vc.screen == SCR_OPTIONS ? MENU_OPTIONS : MENU_SLOTS;
++	vc.screen = SCR_MENU;
++}
++
++static bool _slotsButton(int id, const char* text, int x, bool enabled, enum Action action, const char* question) {
++	bool armed = enabled && _armedLeft(action) > 0;
++	bool tapped = armed ? _styledButton(x, 168, 96, 34, SKIN_PRIMARY) : _button(x, 168, 96, 34, enabled);
++	if (armed) {
++		_label(question, x + 48, 181, PX_TAG, C_WHITE, 86);
++		_armedBar(action, x + 12, 193, 72);
++	} else {
++		_label(text, x + 48, 185, PX_ROW, enabled ? C_TEXT : C_FAINT_TEXT, 84);
++	}
++	return _focusable(id, x, 168, 96, 34, tapped) && enabled;
++}
++
++static void _drawSlotsScreen(void) {
++	_background();
++	_label("Restore Points", 160, 18, PX_BODY, C_ACCENT, 280);
++	_dots(12, 33, 294);
++
++	int i;
++	for (i = 0; i < NUM_SLOTS; ++i) {
++		const int w = 148;
++		const int h = 56;
++		int x = 8 + (i % 2) * 156;
++		int y = 41 + (i / 2) * 63;
++		bool exists = vc.slots[i].exists;
++		if (exists) {
++			_shadow(x, y, w, h);
++		}
++		_skin(!exists ? SKIN_RECESS : _pressed(x, y, w, h) ? SKIN_BUTTON_PRESSED : SKIN_BUTTON, x, y, w, h);
++		_thumb(i, x + 8, y + 8, 60, 40);
++		char label[16];
++		snprintf(label, sizeof(label), "Slot %i", i + 1);
++		if (exists) {
++			char day[8] = "";
++			strlcpy(day, vc.slots[i].date, 6);
++			const char* hour = strrchr(vc.slots[i].date, ' ');
++			_tag(label, x + 108, y + 15, 60);
++			_label2(day, hour ? hour + 1 : "", x + 108, y + 40, PX_TAG, C_TEXT_SOFT, 70);
++		} else {
++			_label(label, x + 108, y + 28, PX_TILE, C_FAINT_TEXT, 66);
++		}
++		if (i == vc.slot) {
++			if (vc.focus == SLOTS_GRID) {
++				_focusRing(x, y, w, h);
++			} else {
++				_ring(x, y, w, h, C_ACCENT);
++			}
++		}
++		if (_click(x, y, w, h)) {
++			vc.focus = SLOTS_GRID;
++			_setSlot(i);
++		}
++	}
++
++	bool exists = vc.slots[vc.slot].exists;
++	if (_slotsButton(SLOTS_CREATE, vc.savedFrames > 0 ? "Created" : "Create", 8, true, ACT_CREATE, "Replace it?")) {
++		_tapCreate();
++	}
++	if (_slotsButton(SLOTS_LOAD, "Load", 112, exists, ACT_LOAD, "Are you sure?")) {
++		_tapLoad();
++	}
++	if (_slotsButton(SLOTS_DELETE, "Delete", 216, exists, ACT_DELETE, "Are you sure?")) {
++		_tapDelete();
++	}
++	if (_tab(false, "Back")) {
++		_backToMenu();
++	}
++}
++
++#define OPT_ROWS 5
++static const s8 _optionPages[2][OPT_ROWS] = {
++	{ OPT_NIGHT, OPT_SCREEN_SIZE, OPT_FILTER, OPT_GHOSTING, OPT_BOTTOM },
++	{ OPT_FF_SPEED, OPT_ZR, OPT_ZL, OPT_CSTICK, -1 },
++};
++
++static int _optionRows(void) {
++	return vc.optPage ? 4 : 5;
++}
++
++static void _setOptionPage(int page) {
++	vc.optPage = page;
++	vc.optRow = 0;
++}
++
++static void _drawOptionsScreen(void) {
++	static const char* const names[2] = { "Screen", "Controls" };
++	_background();
++
++	int i;
++	for (i = 0; i < 2; ++i) {
++		int x = 8 + i * 156;
++		bool selected = i == vc.optPage;
++		if (_styledButton(x, 5, 148, 30, selected ? SKIN_PRIMARY : SKIN_BUTTON)) {
++			_setOptionPage(i);
++		}
++		_label(names[i], x + 74, 20, PX_ROW, selected ? C_WHITE : C_TEXT, 130);
++	}
++
++	_round(7, 42, 306, 162, 6, C_LINE);
++	_round(8, 43, 304, 160, 5, C_PANEL);
++	for (i = 0; i < _optionRows(); ++i) {
++		int option = _optionPages[vc.optPage][i];
++		int y = 43 + i * 32;
++		if (i) {
++			_solid(16, y, 288, 1, C_LINE);
++		}
++		_labelLeft(_optionLabels[option], 18, y + 16, PX_ROW, C_TEXT, 132);
++		if (_arrow(152, y, 36, 32, false, C_ACCENT)) {
++			vc.optRow = i;
++			_setOption(option, -1);
++		}
++		_label(_optionValues[option][vc.opts[option]], 231, y + 16, PX_ROW, C_ACCENT, 88);
++		if (_arrow(274, y, 36, 32, true, C_ACCENT)) {
++			vc.optRow = i;
++			_setOption(option, 1);
++		}
++		if (i == vc.optRow) {
++			_focusRing(12, y + 4, 296, 24);
++		}
++	}
++	if (_tab(false, "Back")) {
++		_backToMenu();
++	}
++}
++
++// D-pad and A on the paused screens
++static void _menuKeys(u32 down) {
++	// Where the cursor goes from each item: up, down, left, right
++	static const s8 moves[MENU_MAX][4] = {
++		[MENU_RESUME] = { MENU_SLOTS, MENU_CREATE, MENU_RESUME, MENU_LOAD },
++		[MENU_CREATE] = { MENU_RESUME, MENU_RESET, MENU_CREATE, MENU_LOAD },
++		[MENU_RESET] = { MENU_CREATE, MENU_SLOTS, MENU_RESET, MENU_LOAD },
++		[MENU_LOAD] = { MENU_OPTIONS, MENU_OPTIONS, MENU_CREATE, MENU_LOAD },
++		[MENU_SLOTS] = { MENU_RESET, MENU_RESUME, MENU_SLOTS, MENU_OPTIONS },
++		[MENU_OPTIONS] = { MENU_LOAD, MENU_LOAD, MENU_SLOTS, MENU_OPTIONS },
++	};
++	const int dir = down & KEY_UP ? 0 : down & KEY_DOWN ? 1 : down & KEY_LEFT ? 2 : down & KEY_RIGHT ? 3 : -1;
++	const bool prev = down & (KEY_CSTICK_LEFT | KEY_L);
++	const bool next = down & (KEY_CSTICK_RIGHT | KEY_R);
++
++	if (vc.screen == SCR_OPTIONS) {
++		if (prev || next) {
++			_setOptionPage(!vc.optPage);
++		} else if (dir == 0 || dir == 1) {
++			vc.optRow = (vc.optRow + (dir ? 1 : _optionRows() - 1)) % _optionRows();
++		} else if (dir > 1 || (down & KEY_A)) {
++			_setOption(_optionPages[vc.optPage][vc.optRow], dir == 2 ? -1 : 1);
++		}
++		return;
++	}
++
++	if (prev) {
++		_setSlot(vc.slot - 1);
++	} else if (next) {
++		_setSlot(vc.slot + 1);
++	}
++	if (vc.screen == SCR_MENU) {
++		vc.accept = down & KEY_A;
++		if (dir >= 0) {
++			vc.focus = moves[vc.focus][dir];
++		}
++		return;
++	}
++
++	// Slots: the 2x2 grid, then the row of buttons
++	if (vc.focus == SLOTS_GRID) {
++		if (down & KEY_A) {
++			vc.focus = vc.slots[vc.slot].exists ? SLOTS_LOAD : SLOTS_CREATE;
++		} else if (dir > 1) {
++			_setSlot(vc.slot ^ 1);
++		} else if (dir == 0 && vc.slot > 1) {
++			_setSlot(vc.slot - 2);
++		} else if (dir == 1 && vc.slot < 2) {
++			_setSlot(vc.slot + 2);
++		} else if (dir == 1) {
++			vc.focus = vc.slot & 1 ? SLOTS_DELETE : SLOTS_CREATE;
++		}
++	} else {
++		vc.accept = down & KEY_A;
++		if (dir == 0) {
++			vc.focus = SLOTS_GRID;
++		} else if (dir == 2 && vc.focus > SLOTS_CREATE) {
++			--vc.focus;
++		} else if (dir == 3 && vc.focus < SLOTS_DELETE) {
++			++vc.focus;
++		}
++	}
++}
++
++// ---------------------------------------------------------------------------
++// Runner hooks
++// ---------------------------------------------------------------------------
++static int _overlayInput(struct mGUIRunner* runner, int* speed) {
++	UNUSED(runner);
++	u32 held = hidKeysHeld();
++	u32 down = held & ~vc.prevHeld;
++	vc.prevHeld = held;
++	_pollTouch();
++
++	int bottomMode = vc.opts[OPT_BOTTOM];
++	if (bottomMode != 0 && vc.wakeFrames == 0 && vc.touchHeld && !vc.pressConsumed) {
++		// First touch only wakes the screen up
++		vc.pressConsumed = true;
++		vc.wakeFrames = WAKE_FRAMES;
++	} else if (vc.touchHeld) {
++		vc.wakeFrames = WAKE_FRAMES;
++	} else if (vc.wakeFrames > 0) {
++		--vc.wakeFrames;
++	}
++	_setBacklight(!(bottomMode == 2 && vc.wakeFrames == 0));
++
++	if (vc.opts[OPT_ZL] == 0 && (down & KEY_ZL)) {
++		// Asks like the button does, so the screen has to be showing
++		vc.wakeFrames = WAKE_FRAMES;
++		_setBacklight(true);
++		_tapCreate();
++		vc.armedByKey = true;
++	}
++	if (vc.opts[OPT_CSTICK] == 0) {
++		if (down & KEY_CSTICK_LEFT) {
++			_setSlot(vc.slot - 1);
++		}
++		if (down & KEY_CSTICK_RIGHT) {
++			_setSlot(vc.slot + 1);
++		}
++	}
++	vc.zrBoost = false;
++	if (vc.opts[OPT_ZR] == 0) {
++		vc.zrBoost = held & KEY_ZR;
++	} else if (vc.opts[OPT_ZR] == 1 && (down & KEY_ZR)) {
++		vc.ffOn = !vc.ffOn;
++	}
++
++	*speed = vc.zrBoost || vc.ffOn ? vc.opts[OPT_FF_SPEED] + 2 : 1;
++
++	if (vc.requestPause) {
++		vc.requestPause = false;
++		return mGUI_OVERLAY_PAUSE;
++	}
++	return mGUI_OVERLAY_NONE;
++}
++
++static void _drawOverlay(struct mGUIRunner* runner) {
++	UNUSED(runner);
++	_drawGameScreen();
++	_drawToast();
++	if (vc.opts[OPT_BOTTOM] != 0 && vc.wakeFrames == 0) {
++		_solid(0, 0, SCREEN_W, SCREEN_H, HEXA(0x000000, 0xB0));
++	}
++}
++
++static int _showPauseMenu(struct mGUIRunner* runner) {
++	_setBacklight(true);
++	vc.paused = true;
++	vc.screen = SCR_MENU;
++	vc.focus = MENU_RESUME;
++	vc.accept = false;
++	vc.armed = ACT_NONE;
++	vc.requestResume = false;
++	vc.requestPause = false;
++	hidScanInput();
++	vc.prevHeld = hidKeysHeld();
++	_dropTouch();
++
++	bool appRunning = true;
++	while ((appRunning = aptMainLoop())) {
++		hidScanInput();
++		u32 held = hidKeysHeld();
++		u32 down = held & ~vc.prevHeld;
++		vc.prevHeld = held;
++		_pollTouch();
++
++		if (down & (KEY_B | KEY_X)) {
++			if (vc.screen != SCR_MENU) {
++				_backToMenu();
++			} else {
++				vc.requestResume = true;
++			}
++		} else {
++			_menuKeys(down);
++		}
++
++		runner->params.drawStart();
++		runner->drawFrame(runner, false);
++		if (runner->params.guiPrepare) {
++			runner->params.guiPrepare();
++		}
++		switch (vc.screen) {
++		case SCR_MENU:
++			_drawMenuScreen();
++			break;
++		case SCR_SLOTS:
++			_drawSlotsScreen();
++			break;
++		case SCR_OPTIONS:
++			_drawOptionsScreen();
++			break;
++		}
++		vc.accept = false;
++		_drawToast();
++		if (runner->params.guiFinish) {
++			runner->params.guiFinish();
++		}
++		runner->params.drawEnd();
++
++		if (vc.requestResume) {
++			break;
++		}
++	}
++	_saveSettings();
++	vc.requestResume = false;
++	vc.paused = false;
++	vc.wakeFrames = WAKE_FRAMES;
++	// The press that closed the menu must not reach the game
++	vc.keyMask = hidKeysHeld();
++	_dropTouch();
++	return appRunning ? mGUI_PAUSE_CONTINUE : mGUI_PAUSE_EXIT;
++}
++
++// ---------------------------------------------------------------------------
++// Public API
++// ---------------------------------------------------------------------------
++u32 vcFilterKeys(u32 held) {
++	vc.keyMask &= held;
++	return held & ~vc.keyMask;
++}
++
++bool vcInit(struct mGUIRunner* runner, const struct VCHost* host) {
++	memset(&vc, 0, sizeof(vc));
++	vc.runner = runner;
++	if (host) {
++		vc.host = *host;
++	}
++	if (!_buildAtlas()) {
++		return false;
++	}
++	_fontInit();
++	vc.thumbBuffer = linearMemAlign(256 * 160 * sizeof(mColor), 0x80);
++	vc.lcdInit = R_SUCCEEDED(gspLcdInit());
++	vc.backlightOn = true;
++	_loadSettings();
++	devcmd_init(access("sdmc:/mgba/vc_devcmd", F_OK) == 0, NULL);
++
++	runner->overlayInput = _overlayInput;
++	runner->drawOverlay = _drawOverlay;
++	runner->showPauseMenu = _showPauseMenu;
++	runner->incrementScreenMode = NULL;
++	return true;
++}
++
++void vcGameLoaded(struct mGUIRunner* runner) {
++	if (!vc.atlasInit) {
++		return;
++	}
++	if (runner->core && runner->core != vc.loadedCore) {
++		vc.loadedCore = runner->core;
++		_refreshAllSlots();
++		vc.wakeFrames = WAKE_FRAMES;
++	}
++	_applySettings();
++}
++
++void vcDeinit(void) {
++	if (!vc.atlasInit) {
++		return;
++	}
++	_saveSettings();
++	_setBacklight(true);
++	if (vc.lcdInit) {
++		gspLcdExit();
++	}
++	int i;
++	for (i = 0; i < NUM_SLOTS; ++i) {
++		if (vc.slots[i].texInit) {
++			C3D_TexDelete(&vc.slots[i].tex);
++		}
++	}
++	if (vc.thumbBuffer) {
++		linearFree(vc.thumbBuffer);
++	}
++	free(vc.fontSheets);
++	C3D_TexDelete(&vc.atlas);
++	memset(&vc, 0, sizeof(vc));
++}
+diff --git a/src/platform/3ds/vc-ui.h b/src/platform/3ds/vc-ui.h
+new file mode 100644
+index 0000000..d16926a
+--- /dev/null
++++ b/src/platform/3ds/vc-ui.h
+@@ -0,0 +1,28 @@
++/* VC-style bottom screen UI for single-game forwarders.
++ *
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++#ifndef VC_UI_H
++#define VC_UI_H
++
++#include "feature/gui/gui-runner.h"
++
++#include <3ds.h>
++
++struct VCHost {
++	// Applies video settings chosen in Options.
++	// screenSize: 0 = pixel perfect, 1 = fit, 2 = stretch
++	// filter: 0 = sharp, 1 = smooth
++	void (*applyVideo)(unsigned screenSize, unsigned filter, bool ghosting);
++};
++
++// Installs the VC UI hooks into the runner. Call after mGUIInit and romfs detection.
++bool vcInit(struct mGUIRunner* runner, const struct VCHost* host);
++// Call when a game is set up or unpaused; re-applies settings and refreshes save slots.
++void vcGameLoaded(struct mGUIRunner* runner);
++// Drops keys still held from the menu until they are let go.
++u32 vcFilterKeys(u32 held);
++void vcDeinit(void);
++
++#endif

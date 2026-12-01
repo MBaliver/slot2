@@ -1,0 +1,55 @@
+# VC Injector: the repository holds the injector, the emulator patch, the tools
+# and the docs. Games, saves, built titles and downloaded tools stay out.
+
+# ---------------------------------------------------------------- top level
+# Only what is listed with "!" is kept; anything new dropped here stays out.
+/*
+!/.gitignore
+!/.gitattributes
+!/LICENSE
+!/THIRD_PARTY.md
+!/README.md
+!/README.pt-BR.md
+!/injector/
+!/emulator/
+!/tools/
+!/docs/
+!/web/
+!/.github/
+
+# ---------------------------------------------------------------- anywhere
+# Game data, saves and built titles: never ours to share.
+*.gba
+*.agb
+*.zip
+*.cia
+*.3ds
+*.3dsx
+*.cci
+*.sav
+*.ss[0-9]
+*.elf
+__pycache__/
+*.pyc
+*.part
+*.tmp
+.claude/
+
+# ---------------------------------------------------------------- injector
+# Filled by emulator/build.sh and tools/fetch-3ds-tools.sh
+/injector/runtime/
+
+# ---------------------------------------------------------------- emulator
+/emulator/mgba/
+/emulator/build/
+
+# ---------------------------------------------------------------- web
+# Made by tools/build-wasm.sh and tools/build-site.sh
+/_site/
+/dist/
+
+# ---------------------------------------------------------------- docs
+# Only the showcase pictures, made with the Sunset Sail demo.
+/docs/**/*.png
+!/docs/screenshots/
+!/docs/screenshots/*.png
