@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VC Injector</title>
+<style>
+:root{--bg:#e3e7ea;--check:#d6dbdf;--card:#fff;--card2:#eef0f3;--line:#bcc3cc;--text:#3c434e;--soft:#667080;
+--accent:#c9552a;--accent2:#e57a3c;--tab:#6b6f76;--ok:#2d7d46;--bad:#b3261e;--field:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#24272d;--check:#2a2e35;--card:#3a3f48;--card2:#31353d;--line:#545b66;
+--text:#eceff3;--soft:#aab2bd;--tab:#17191d;--ok:#7fd49a;--bad:#ff9c92;--field:#2a2e35}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;color:var(--text);font:16px/1.45 Montserrat,"Nunito Sans","Adwaita Sans",Cantarell,system-ui,sans-serif;
+background:repeating-conic-gradient(var(--check) 0 25%,var(--bg) 0 50%) 0 0/12px 12px}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--accent2);outline-offset:2px}
+header{display:flex;align-items:center;gap:16px;padding:10px 24px;background:linear-gradient(#7d828a,#5d6168);color:#fff;border-bottom:2px solid #44484e}
+header h1{font-size:19px;margin:0;font-weight:700;flex:1}
+.pill{display:flex;align-items:center;gap:8px;border:0;border-radius:8px;background:#0003;color:#fff;padding:7px 14px;cursor:pointer}
+.dot{width:10px;height:10px;border-radius:50%;background:#b9bec5}.dot.on{background:#7fe09a}
+main{display:grid;grid-template-columns:260px minmax(0,1fr);gap:20px;max-width:1180px;margin:0 auto;padding:20px 24px 110px}
+.card{background:linear-gradient(var(--card),var(--card2));border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 3px #0003;padding:18px}
+.card h2{font-size:16px;margin:0 0 12px}
+aside{display:flex;flex-direction:column;gap:10px;min-width:0}
+.drop{display:block;border:2px dashed var(--line);border-radius:12px;padding:18px;text-align:center;cursor:pointer;background:var(--card)}
+.drop:hover,.over .drop{border-color:var(--accent2)}
+.drop b{display:block}.drop span,.hint{color:var(--soft);font-size:14px}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+.drop:focus-within,.upload:focus-within{outline:3px solid var(--accent2)}
+.game{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px;cursor:pointer}
+.game[aria-current=true]{border:2px solid var(--accent2);padding:7px}
+.game img,.game i{width:48px;height:48px;flex:none;border-radius:6px;background:var(--line)}
+.game span{min-width:0;overflow-wrap:anywhere;line-height:1.25;font-size:15px}
+.game small{display:block;color:var(--soft);font-size:13px}
+.game small.ok{color:var(--ok)}.game small.bad{color:var(--bad)}
+.stack{display:flex;flex-direction:column;gap:16px;min-width:0}
+.top{display:grid;grid-template-columns:auto minmax(0,1fr);gap:20px;align-items:start}
+.console{width:340px;max-width:100%}
+.screen{background:linear-gradient(#f7f8fa,#d9dee5);border:8px solid #24262b;border-radius:10px 10px 0 0;height:200px;display:grid;place-items:center;overflow:hidden}
+.screen img{width:256px;height:128px}
+.screen2{background:#d2d8df;border:8px solid #24262b;border-top:0;border-radius:0 0 10px 10px;padding:12px;display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;min-height:92px}
+.slot{width:64px;height:64px;border-radius:12px;background:#fff;display:grid;place-items:center;box-shadow:0 0 0 3px #4fb3e8}
+.slot img{width:48px;height:48px;border-radius:5px}
+.screen2 p{margin:0;color:#333a44;font-size:14px;line-height:1.3;overflow-wrap:anywhere}.screen2 p small{color:#566070;display:block}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--soft)}
+label.wide{grid-column:1/-1}
+label.f input,label.f select,dialog input{background:var(--field);border:1px solid var(--line);border-radius:8px;padding:8px 10px;color:var(--text);font-size:16px;width:100%}
+.note{margin:0 0 14px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--field);padding:7px 16px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--tab);color:#fff}
+.arts{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:10px;margin-top:12px;max-height:310px;overflow:auto;padding:3px}
+.arts button,.upload{border:2px solid var(--line);border-radius:10px;background:var(--field);padding:5px;cursor:pointer;display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:1.2;color:var(--soft);overflow-wrap:anywhere;text-align:center}
+.arts button img{width:100%;height:84px;object-fit:contain}
+.arts [aria-pressed=true]{border-color:var(--accent2);box-shadow:0 0 0 2px var(--accent2);color:var(--text)}
+.upload{justify-content:center;min-height:100px;font-size:14px}
+.sliders{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;font-size:14px;color:var(--soft)}
+.sliders label{display:flex;align-items:center;gap:8px}
+input[type=range]{accent-color:var(--accent);width:120px}input[type=checkbox]{accent-color:var(--accent);width:18px;height:18px}
+.btn{border:1px solid var(--line);border-radius:10px;background:linear-gradient(var(--card),var(--card2));padding:10px 18px;cursor:pointer;font-weight:600;text-decoration:none;color:var(--text);white-space:nowrap}
+.btn.go{background:linear-gradient(#d9632f,#b84a22);border-color:#93380f;color:#fff}
+.btn:disabled{opacity:.5;cursor:default}
+footer{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -2px 6px #0002}
+footer>div{max-width:1180px;margin:0 auto;padding:12px 24px;display:flex;gap:12px;align-items:center}
+.state{flex:1;min-width:0}.state p{margin:0;overflow-wrap:anywhere;line-height:1.3}.state.bad p{color:var(--bad)}.state.ok p{color:var(--ok)}
+progress{width:100%;height:8px;accent-color:var(--accent);display:block;margin-top:4px}
+.empty{text-align:center;padding:70px 20px}.empty h2{font-size:22px}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);padding:22px;width:min(440px,92vw)}
+dialog::backdrop{background:#0008}dialog h2{margin:0 0 10px;font-size:18px}dialog .row{justify-content:flex-end;margin-top:16px}
+#found{max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:4px;margin-top:10px}
+#found button{border:1px solid var(--line);background:var(--field);border-radius:8px;padding:8px 10px;text-align:left;cursor:pointer}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:14px 14px 150px}.top{grid-template-columns:minmax(0,1fr)}.console{margin:0 auto}footer>div{flex-wrap:wrap;padding:10px 14px}.state{flex-basis:100%}footer .btn{flex:1}header{padding:10px 14px}}
+</style>
+</head>
+<body>
+<header><h1>VC Injector</h1><button class="pill" id="consoleButton"><span class="dot" id="dot"></span><span id="consoleText">Looking for the 3DS…</span></button></header>
+<main>
+<aside>
+  <label class="drop"><input type="file" id="files" multiple accept=".gba,.agb,.zip"><b>Add ROMs</b><span>Drop .gba or .zip files here</span></label>
+  <div id="list" class="stack" style="gap:8px"></div>
+  <button class="btn" id="all" hidden>Build &amp; install all</button>
+</aside>
+<div>
+  <div class="card empty" id="empty"><h2>Add a GBA backup to begin</h2><p class="hint">Each ROM becomes its own title on the HOME Menu, with icon, banner and settings.</p></div>
+  <div class="stack" id="editor" hidden>
+    <div class="top">
+      <div class="console" aria-label="HOME Menu preview">
+        <div class="screen"><img id="banner" alt="Banner preview"></div>
+        <div class="screen2"><div class="slot"><img id="icon" alt="Icon preview"></div><p><b id="pTitle"></b><small id="pPublisher"></small></p></div>
+      </div>
+      <div class="card">
+        <p class="note" id="note"></p>
+        <div class="fields">
+          <label class="f wide">Title<input id="title" maxlength="63"></label>
+          <label class="f">Publisher<input id="publisher" maxlength="63"></label>
+          <label class="f">Release year<input id="year" maxlength="4" inputmode="numeric"></label>
+        </div>
+      </div>
+    </div>
+    <section class="card">
+      <div class="row" style="justify-content:space-between"><h2 style="margin:0">Artwork</h2>
+        <div class="row"><div class="seg" role="group" aria-label="Artwork for"><button data-use="icon">Icon</button><button data-use="banner">Banner</button></div>
+        <button class="btn" id="searchButton">Search other games</button></div></div>
+      <div class="row" id="styles" style="margin-top:12px"><span class="hint">Banner style</span><div class="seg" role="group" aria-label="Banner style"><button data-style="3d">3D console</button><button data-style="flat">Flat</button></div></div>
+      <div class="arts" id="arts"></div>
+      <div class="sliders" id="sliders">
+        <label>Zoom <input type="range" id="zoom" min="1" max="3" step=".05"></label>
+        <label>Horizontal <input type="range" id="focusX" min="0" max="1" step=".02"></label>
+        <label>Vertical <input type="range" id="focusY" min="0" max="1" step=".02"></label>
+        <label id="spineLabel"><input type="checkbox" id="spine"> Keep the box spine</label>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Settings</h2>
+      <p class="hint" style="margin:-6px 0 12px">How the game starts. They can be changed later on the Touch Screen.</p>
+      <div class="fields" id="settings"></div>
+    </section>
+    <section class="card">
+      <h2>Saves</h2>
+      <div class="fields">
+        <label class="f">Save file name<input id="saveName" maxlength="100"></label>
+        <label class="f">Save type<select id="saveType"></select></label>
+      </div>
+      <p class="hint" style="margin:10px 0 0">Kept in /mGBA/forwarders on the SD card. A different name makes a separate title with its own saves. Title ID <span id="titleId"></span>. ROM CRC <span id="crc"></span>.</p>
+      <button class="btn" id="remove" style="margin-top:14px">Remove from list</button>
+    </section>
+  </div>
+</div>
+</main>
+<footer id="footer" hidden><div>
+  <div class="state" id="state" role="status"><p></p><progress hidden></progress></div>
+  <a class="btn" id="save" hidden>Download .CIA again</a>
+  <button class="btn" id="download">Download .CIA</button>
+  <button class="btn go" id="install">Build &amp; install on 3DS</button>
+</div></footer>
+<dialog id="consoleDialog"><h2>Nintendo 3DS</h2><p class="hint">Open 3dsDL on the console and type the address it shows. It asks for Allow on the first use.</p>
+  <form id="consoleForm"><input id="host" aria-label="3DS address" placeholder="3ds.local" autocomplete="off">
+  <p><label class="row"><input type="checkbox" id="keep"> Keep the .cia on the SD card after installing</label></p><p class="hint" id="hostError"></p>
+  <div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn go">Save</button></div></form></dialog>
+<dialog id="searchDialog"><h2>Artwork from another game</h2><input id="query" aria-label="Game name" placeholder="Game name" autocomplete="off"><div id="found"></div>
+  <div class="row"><button class="btn" data-close>Close</button></div></dialog>
+<script>
+const $ = id => document.getElementById(id);
+const games = [];
+let setup, current = null, use = 'icon', online = false;
+const KINDS = {boxart: 'Box', title: 'Title screen', snap: 'In-game', logo: 'Logo', upload: 'Your image'};
+const SAVES = {'': 'Automatic', SRAM: 'SRAM', SRAM512: 'SRAM 512K', EEPROM: 'EEPROM', EEPROM512: 'EEPROM 512', FLASH512: 'Flash 512K', FLASH1M: 'Flash 1M', NONE: 'None'};
+
+async function api(path, body, raw) {
+  const r = await fetch(path, body === undefined ? {} : {method: 'POST', headers: {'X-Requested-With': 'vcinject'}, body: raw ? body : JSON.stringify(body)});
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || 'Something went wrong');
+  return data;
+}
+function el(tag, props = {}, ...children) { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; }
+const artUrl = a => a.kind === 'upload' ? '/api/upload?name=' + a.name : `/api/art?kind=${a.kind}&name=${encodeURIComponent(a.name)}`;
+const same = (a, b) => a && b && a.kind === b.kind && a.name === b.name;
+
+async function addFiles(files) {
+  for (const file of files) {
+    const game = {file: file.name, spec: null, job: null, message: 'Identifying…', tone: ''};
+    games.push(game); drawList();
+    try {
+      const info = await api('/api/rom?name=' + encodeURIComponent(file.name), file, true);
+      const first = (...kinds) => kinds.map(k => info.art.find(a => a.kind === k)).find(Boolean) || null;
+      game.info = info; game.art = info.art; game.message = '';
+      game.spec = {id: info.id, title: info.title, publisher: info.publisher, year: info.year, saveName: info.saveName, saveType: '',
+        settings: Object.fromEntries(setup.options.map(o => [o.key, o.default])),
+        icon: first('boxart', 'title', 'snap'), banner: first('title', 'snap', 'boxart'), bannerStyle: '3d', zoom: 1, focusX: .5, focusY: .5, spine: false};
+      preview(game);
+      if (!current) select(game);
+    } catch (e) { game.message = e.message; game.tone = 'bad'; }
+    drawList();
+  }
+}
+function drawList() {
+  $('list').replaceChildren(...games.map(g => {
+    const b = el('button', {className: 'card game', onclick: () => g.spec ? select(g) : drop(g), title: g.spec ? '' : 'Remove'},
+      g.icon ? el('img', {src: g.icon, alt: ''}) : el('i'),
+      el('span', {}, g.spec ? g.spec.title : g.file, el('small', {className: g.tone, textContent: g.message})));
+    if (g === current) b.setAttribute('aria-current', 'true');
+    return b;
+  }));
+  const ready = games.filter(g => g.spec);
+  $('all').hidden = ready.length < 2;
+  $('all').disabled = ready.some(busy);
+}
+function drop(g) {
+  games.splice(games.indexOf(g), 1);
+  if (g.spec) api('/api/remove', {id: g.spec.id}).catch(() => {});
+  if (g === current) { current = null; const n = games.find(x => x.spec); n ? select(n) : draw(); }
+  drawList();
+}
+function select(g) { current = g; draw(); drawList(); }
+const busy = g => g.job && ['waiting', 'running'].includes(g.job.state);
+
+function draw() {
+  const g = current;
+  $('editor').hidden = $('footer').hidden = !g; $('empty').hidden = !!g;
+  if (!g) return;
+  const s = g.spec, i = g.info;
+  for (const k of ['title', 'publisher', 'year', 'saveName', 'saveType', 'zoom', 'focusX', 'focusY']) $(k).value = s[k];
+  $('spine').checked = s.spine; $('crc').textContent = i.crc;
+  $('note').textContent = i.warning || (i.how === 'exact' ? `Identified as ${i.match}.` :
+    i.how === 'code' ? `Not in the database. Its code (${i.code}) belongs to ${i.match}, so it looks like a hack or revision of it.` :
+    'Not in the database. Search for artwork or add your own.');
+  $('settings').replaceChildren(...setup.options.map(o => {
+    const sel = el('select', {onchange: e => { s.settings[o.key] = +e.target.value; changed(g); }}, ...o.choices.map((c, n) => el('option', {value: n, textContent: c})));
+    sel.value = s.settings[o.key];
+    return el('label', {className: 'f'}, o.label, sel);
+  }));
+  drawArt(); drawPreview(); drawJob();
+}
+function drawArt() {
+  const g = current;
+  document.querySelectorAll('[data-use]').forEach(b => b.setAttribute('aria-pressed', b.dataset.use === use));
+  $('styles').hidden = use !== 'banner';
+  document.querySelectorAll('[data-style]').forEach(b => b.setAttribute('aria-pressed', b.dataset.style === g.spec.bannerStyle));
+  $('sliders').hidden = use !== 'icon' || !g.spec.icon || g.spec.icon.kind === 'logo';
+  $('spineLabel').hidden = g.spec.icon?.kind !== 'boxart';
+  const tiles = g.art.map(a => {
+    const b = el('button', {onclick: () => { g.spec[use] = a; drawArt(); changed(g, true); }, title: a.name},
+      el('img', {src: artUrl(a), alt: '', loading: 'lazy'}), el('span', {textContent: KINDS[a.kind] + (a.kind === 'upload' ? '' : region(a.name))}));
+    b.setAttribute('aria-pressed', same(a, g.spec[use]));
+    return b;
+  });
+  const none = el('button', {onclick: () => { g.spec[use] = null; drawArt(); changed(g, true); }, textContent: 'No artwork'});
+  none.style.justifyContent = 'center';
+  none.setAttribute('aria-pressed', !g.spec[use]);
+  const file = el('input', {type: 'file', accept: 'image/*', onchange: e => e.target.files[0] && uploadArt(g, e.target.files[0])});
+  $('arts').replaceChildren(...tiles, el('label', {className: 'upload'}, file, 'Add your own image'), none);
+}
+const region = n => { const r = [...n.matchAll(/\(([^)]*)\)/g)].map(m => m[1]); return r.length ? ' · ' + r[0] + (r.includes('Virtual Console') ? ' (VC)' : '') : ''; };
+async function uploadArt(g, file) {
+  const target = use;
+  try { const a = await api('/api/upload', file, true); g.art.push(a); g.spec[target] = a; if (g === current) drawArt(); changed(g, true); }
+  catch (e) { g.job = {state: 'failed', text: e.message}; drawJob(); }
+}
+function drawPreview() {
+  const g = current;
+  if (!g) return;
+  $('pTitle').textContent = g.spec.title; $('pPublisher').textContent = g.spec.publisher;
+  if (g.icon) { $('icon').src = g.icon; $('banner').src = g.bannerUrl; } else { $('icon').removeAttribute('src'); $('banner').removeAttribute('src'); }
+  $('titleId').textContent = g.titleId || '';
+}
+async function preview(g) {
+  const n = g.turn = (g.turn || 0) + 1;
+  try {
+    const p = await api('/api/preview', g.spec);
+    if (n !== g.turn) return;
+    g.icon = p.icon; g.bannerUrl = p.banner; g.titleId = p.titleId;
+    if (g === current) drawPreview();
+    drawList();
+  } catch (e) { if (n === g.turn && !busy(g)) { g.job = {state: 'failed', text: e.message}; if (g === current) drawJob(); } }
+}
+function changed(g) {
+  // A finished .cia no longer matches what is on screen
+  if (g.job && !busy(g)) { g.job = null; g.message = ''; g.tone = ''; if (g === current) drawJob(); drawList(); }
+  g.edited = true;
+  clearTimeout(g.timer); g.timer = setTimeout(() => preview(g), 250);
+  if (g === current) drawPreview();
+}
+async function build(g, install) {
+  g.jobId = null; g.edited = false;
+  g.job = {state: 'waiting', text: 'Waiting'}; mark(g);
+  try { g.jobId = (await api('/api/build', {spec: g.spec, install})).job; } catch (e) { g.job = {state: 'failed', text: e.message}; return mark(g); }
+  for (;;) {
+    try { g.job = await api('/api/job?id=' + g.jobId); } catch (e) { g.job = {state: 'failed', text: 'The injector stopped answering'}; }
+    mark(g);
+    if (!busy(g)) break;
+    await new Promise(r => setTimeout(r, 400));
+  }
+  if (g.job.state === 'done' && !install && g.jobId) location.href = '/api/download?id=' + g.jobId;
+}
+function mark(g) {
+  g.message = g.job.state === 'failed' ? (g.job.ready ? 'Not installed' : 'Failed') : g.job.text;
+  g.tone = {done: 'ok', failed: 'bad'}[g.job.state] || '';
+  drawList(); if (g === current) drawJob();
+}
+function drawJob() {
+  const g = current, j = g?.job;
+  if (!g) return;
+  const b = busy(g), bar = $('state').querySelector('progress');
+  $('state').className = 'state ' + ({done: 'ok', failed: 'bad'}[j?.state] || '');
+  $('state').querySelector('p').textContent = j ? j.text : '';
+  bar.hidden = !b;
+  if (j?.part != null) bar.value = j.part; else bar.removeAttribute('value');
+  $('download').disabled = $('install').disabled = $('remove').disabled = b;
+  $('save').hidden = !(j?.ready && !b && g.jobId && !g.edited);
+  $('download').hidden = !$('save').hidden;
+  if (!$('save').hidden) { $('save').href = '/api/download?id=' + g.jobId; $('save').textContent = j.install ? 'Download .CIA' : 'Download again'; }
+  $('install').textContent = j?.state === 'failed' && j.install ? 'Try again' : 'Build & install on 3DS';
+}
+async function checkConsole() {
+  let c = {};
+  try { c = await api('/api/console'); } catch (e) {}
+  online = !!c.online; $('dot').className = 'dot' + (online ? ' on' : '');
+  $('consoleText').textContent = online ? '3DS connected' : '3DS not found';
+  setTimeout(checkConsole, 8000);
+}
+
+for (const k of ['title', 'publisher', 'year', 'saveName']) $(k).oninput = e => { current.spec[k] = e.target.value; changed(current); if (k === 'title') drawList(); };
+$('saveType').onchange = e => { current.spec.saveType = e.target.value; changed(current); };
+for (const k of ['zoom', 'focusX', 'focusY']) $(k).oninput = e => { current.spec[k] = +e.target.value; changed(current); };
+$('spine').onchange = e => { current.spec.spine = e.target.checked; changed(current); };
+document.querySelectorAll('[data-use]').forEach(b => b.onclick = () => { use = b.dataset.use; drawArt(); });
+document.querySelectorAll('[data-style]').forEach(b => b.onclick = () => { current.spec.bannerStyle = b.dataset.style; drawArt(); changed(current); });
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+$('download').onclick = () => build(current, false);
+$('install').onclick = () => build(current, true);
+$('remove').onclick = () => drop(current);
+$('all').onclick = () => games.filter(g => g.spec && !busy(g)).forEach(g => build(g, true));
+$('files').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('over'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('over'); });
+addEventListener('drop', e => {
+  e.preventDefault(); document.body.classList.remove('over');
+  const files = [...e.dataTransfer.files], images = files.filter(f => f.type.startsWith('image/'));
+  if (current && images[0]) uploadArt(current, images[0]);
+  addFiles(files.filter(f => !images.includes(f)));
+});
+$('consoleButton').onclick = () => { $('host').value = setup.config.host; $('keep').checked = setup.config.keepCia; $('hostError').textContent = ''; $('consoleDialog').showModal(); };
+$('consoleForm').onsubmit = async e => {
+  e.preventDefault();
+  try { setup.config = await api('/api/config', {host: $('host').value.trim(), keepCia: $('keep').checked}); $('consoleDialog').close(); $('consoleText').textContent = 'Looking for the 3DS…'; }
+  catch (err) { $('hostError').textContent = err.message; }
+};
+$('searchButton').onclick = () => { $('searchDialog').showModal(); $('query').focus(); };
+let timer;
+$('query').oninput = e => { clearTimeout(timer); timer = setTimeout(async () => {
+  const q = e.target.value;
+  const {names} = await api('/api/search?q=' + encodeURIComponent(q)).catch(() => ({names: []}));
+  if (q !== $('query').value) return;
+  $('found').replaceChildren(...(names.length || !q.trim() ? names.map(n => el('button', {textContent: n, onclick: () => useArtOf(n)})) : [el('p', {className: 'hint', textContent: 'No game found'})]));
+}, 200); };
+async function useArtOf(name) {
+  const g = current;
+  const {art} = await api('/api/options?name=' + encodeURIComponent(name)).catch(() => ({art: []}));
+  g.art = [...art, ...g.art.filter(a => !art.some(b => same(a, b)))];
+  if (art[0]) { g.spec.icon = g.spec.banner = art[0]; changed(g); }
+  $('searchDialog').close(); drawArt(); $('arts').scrollTop = 0;
+}
+(async () => {
+  setup = await api('/api/setup');
+  $('saveType').replaceChildren(...setup.saveTypes.map(t => el('option', {value: t, textContent: SAVES[t]})));
+  checkConsole();
+})();
+</script>
+</body>
+</html>
