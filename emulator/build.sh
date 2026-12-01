@@ -19,10 +19,10 @@ cmake -S mgba -B build -DCMAKE_TOOLCHAIN_FILE="$PWD/mgba/src/platform/3ds/CMakeT
     -DCMAKE_BUILD_TYPE=Release -DUSE_JSON_C=OFF -DUSE_LUA=OFF -DUSE_FREETYPE=OFF -DUSE_ELF=OFF \
     -DUSE_SQLITE3=OFF -DUSE_LIBZIP=OFF -DUSE_MINIZIP=OFF -DUSE_EPOXY=OFF -DUSE_FFMPEG=OFF -DUSE_LZMA=OFF \
     -DUSE_DISCORD_RPC=OFF -DUSE_EDITLINE=OFF -DENABLE_PYTHON=OFF -DBUILD_QT=OFF -DBUILD_SDL=OFF
-cmake --build build -j"$(nproc)"
+cmake --build build --target mgba.elf -j"$(nproc)"
 
 mkdir -p ../injector/runtime
-cp build/3ds/mgba-stripped.elf ../injector/runtime/vc.elf
+"$DEVKITARM/bin/arm-none-eabi-strip" -o ../injector/runtime/vc.elf build/3ds/mgba.elf
 cp build/3ds/cia.rsf ../injector/runtime/cia.rsf
 cp mgba/src/platform/3ds/bios.wav mgba/src/platform/3ds/banner.cgfx ../injector/runtime/
 echo "injector/runtime updated"

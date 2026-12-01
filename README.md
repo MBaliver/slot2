@@ -226,7 +226,7 @@ There are two ways to use it. The [**web version**](https://mbaliver.github.io/v
 
 - **Your own GBA backups** (`.gba`, or `.zip` holding one).
 - **Web version:** a recent desktop browser. Tested in Firefox.
-- **Linux app:** a **Linux x86_64** PC with **Python 3.11+**, `ffmpeg` and `rsvg-convert` (package `librsvg` or `librsvg2-bin`). Other systems were not tested.
+- **Linux app:** a **Linux x86_64** PC with **Python 3.11+**, `ffmpeg` and `rsvg-convert` (package `librsvg` or `librsvg2-bin`), and glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39). Other systems were not tested.
 - Optional, to install over Wi-Fi: [**3dsDL**](https://github.com/ankushKun/3dsDL) on the 3DS.
 
 ---
