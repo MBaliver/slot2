@@ -1,6 +1,6 @@
 <div align="center">
 
-# VC Injector — GBA for New 3DS
+# VC Injector — MGBA for New 3DS
 
 *Turns your GBA backups into HOME Menu titles with a Virtual Console-style touch screen*
 
