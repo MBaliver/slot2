@@ -127,7 +127,7 @@ class Console:
         try:
             self.authorize(progress)
             # A folder of its own, so that cleaning up never removes the user's files
-            remote = "/cias/vc-injector/" + os.path.basename(cia)
+            remote = "/cias/slot2/" + os.path.basename(cia)
             self.upload(cia, remote, progress)
             self.install(remote, progress)
             if not keep:

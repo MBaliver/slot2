@@ -1,4 +1,4 @@
-// Same rules as injector/vcinject/build.py.
+// Same rules as injector/slot2app/build.py.
 import { crc32, hex8, asciiName } from './rom.js';
 
 export const SAVE_TYPES = { '': 'Automatic', SRAM: 'SRAM', SRAM512: 'SRAM 512K', EEPROM: 'EEPROM',

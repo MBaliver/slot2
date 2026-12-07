@@ -1,4 +1,4 @@
-// Port of injector/vcinject/banner3d.py: the game on mGBA's handheld, over a name plate.
+// Port of injector/slot2app/banner3d.py: the game on mGBA's handheld, over a name plate.
 import { Cgfx } from './cgfx.js';
 
 export const ATLAS = 256, SCREEN_H = 190, PLATE_Y = 190, PLATE_H = 58;

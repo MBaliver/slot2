@@ -135,8 +135,8 @@ def banner(png, kind, title, year):
                 '<g clip-path="url(#c)"><rect x="126" y="10" width="124" height="106" fill="url(#p)"/>'
                 '<rect x="126" y="88" width="124" height="28" fill="url(#o)"/>'
                 f'<text x="188" y="100" font-family="{FONT}" font-weight="700" font-size="10" fill="#fff" '
-                'text-anchor="middle">Virtual Console</text>'
+                'text-anchor="middle">Game Boy Advance</text>'
                 f'<text x="188" y="111" font-family="{FONT}" font-weight="500" font-size="8" fill="#ffe9dc" '
-                'text-anchor="middle">Game Boy Advance</text></g>'
+                'text-anchor="middle">mGBA</text></g>'
                 '<rect x="126.5" y="10.5" width="123" height="105" rx="8.5" fill="none" stroke="#9aa2ad"/>'
                 + text + frame + _image(picture, x, y, w, h))

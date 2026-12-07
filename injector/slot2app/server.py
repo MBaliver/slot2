@@ -21,7 +21,7 @@ MAX_BODY = 40 * 1024 * 1024
 
 class App:
     def __init__(self):
-        self.folder = tempfile.TemporaryDirectory(prefix="vcinject-out-")
+        self.folder = tempfile.TemporaryDirectory(prefix="slot2-out-")
         self.roms = {}
         self.uploads = {}
         self.jobs = {}
@@ -146,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return (self.headers.get("Host") in hosts
                 and (not origin or origin in {f"http://{h}" for h in hosts})
-                and (not changes or self.headers.get("X-Requested-With") == "vcinject"))
+                and (not changes or self.headers.get("X-Requested-With") == "slot2"))
 
     def _handle(self, action):
         try:
@@ -248,7 +248,7 @@ def serve(port=8630, ready=lambda url: None):
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     url = f"http://127.0.0.1:{server.server_address[1]}/"
-    print(f"VC Injector: {url}  (Ctrl+C to close)", flush=True)
+    print(f"Slot2: {url}  (Ctrl+C to close)", flush=True)
     ready(url)
     try:
         server.serve_forever()

@@ -39,9 +39,9 @@ def _atlas(png, title, year):
               '<stop stop-color="#9aa1ab"/><stop offset="1" stop-color="#6b727d"/></linearGradient></defs>'
             f'<rect y="{PLATE_Y}" width="256" height="{PLATE_H}" fill="url(#p)"/>'
             f'<rect x="6" y="{PLATE_Y + 6}" width="72" height="{PLATE_H - 12}" rx="6" fill="url(#b)"/>'
-            f'<g font-family="{art.FONT}" font-weight="700" font-style="italic" font-size="15" fill="#fff" '
-            f'text-anchor="middle"><text x="42" y="{PLATE_Y + 26}">Virtual</text>'
-            f'<text x="42" y="{PLATE_Y + 43}">Console</text></g>' + text)
+            f'<g font-family="{art.FONT}" font-weight="700" font-style="italic" font-size="13" fill="#fff" '
+            f'text-anchor="middle"><text x="42" y="{PLATE_Y + 26}">Game Boy</text>'
+            f'<text x="42" y="{PLATE_Y + 43}">Advance</text></g>' + text)
     return _pixels(art._svg(256, 256, body), ATLAS, ATLAS)
 
 

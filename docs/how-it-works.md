@@ -9,7 +9,7 @@
 | `title` | Name of the game, UTF-8 |
 | `vc.ini` | Settings chosen in the injector |
 
-`vc.ini` starts with `stamp`, which differs in every build, then `code` (game code), an optional `savetype` (`SRAM`, `SRAM512`, `EEPROM`, `EEPROM512`, `FLASH512`, `FLASH1M`, `NONE`) and one `name=index` line for each option of `OPTIONS` in `injector/vcinject/build.py`. That list must match `_optionKeys`, `_optionCounts` and `_optionDefaults` in `vc-ui.c`.
+`vc.ini` starts with `stamp`, which differs in every build, then `code` (game code), an optional `savetype` (`SRAM`, `SRAM512`, `EEPROM`, `EEPROM512`, `FLASH512`, `FLASH1M`, `NONE`) and one `name=index` line for each option of `OPTIONS` in `injector/slot2app/build.py`. That list must match `_optionKeys`, `_optionCounts` and `_optionDefaults` in `vc-ui.c`.
 
 Changes made on the console go to `sdmc:/mGBA/forwarders/<save name>.vc`, which is ignored when its stamp is not the one in the `.cia`.
 
@@ -38,7 +38,7 @@ Two games can share the 16 bits. Nothing warns about it yet.
 
 ## 3dsDL
 
-The client checks `/api/status`, asks for access, sends the file to `/cias/vc-injector/`, compares its CRC32, installs it, waits for the result and deletes the copy.
+The client checks `/api/status`, asks for access, sends the file to `/cias/slot2/`, compares its CRC32, installs it, waits for the result and deletes the copy.
 
 ## Tests in Azahar
 

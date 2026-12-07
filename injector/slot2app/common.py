@@ -13,7 +13,14 @@ class InjectError(Exception):
 
 
 def _base(variable, default):
-    return pathlib.Path(os.environ.get(variable) or pathlib.Path.home() / default) / "vcinject"
+    base = pathlib.Path(os.environ.get(variable) or pathlib.Path.home() / default)
+    old, new = base / "vcinject", base / "slot2"  # the project was called VC Injector before
+    if old.is_dir() and not new.exists():
+        try:
+            old.rename(new)
+        except OSError:
+            return old
+    return new
 
 
 CACHE = _base("XDG_CACHE_HOME", ".cache")

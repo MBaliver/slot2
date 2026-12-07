@@ -287,9 +287,9 @@ addEventListener('drop', e => {
 });
 
 // The address of the 3DS is the only thing kept between visits
-const HOST = 'vc-injector-host';
+const HOST = 'slot2-host', OLD_HOST = 'vc-injector-host';
 let host = '3ds.local';
-try { host = localStorage.getItem(HOST) || host; } catch {}
+try { host = localStorage.getItem(HOST) || localStorage.getItem(OLD_HOST) || host; } catch {}
 const showHost = () => { $('open3ds').href = `http://${host}/`; };
 $('consoleButton').onclick = () => { $('host').value = host; $('hostError').textContent = ''; $('consoleDialog').showModal(); };
 $('consoleForm').onsubmit = e => {

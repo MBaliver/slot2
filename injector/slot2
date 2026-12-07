@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 # Opens the injector in the browser. With arguments, works as a command line tool.
 cd_to="$(dirname "$(readlink -f "$0")")"
-PYTHONPATH="$cd_to" exec python3 -P -m vcinject "$@"
+PYTHONPATH="$cd_to" exec python3 -P -m slot2app "$@"

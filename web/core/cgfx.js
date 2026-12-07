@@ -1,4 +1,4 @@
-// Port of injector/vcinject/cgfx.py: the 3D banner that ships with mGBA (CGFX, MPL-2.0).
+// Port of injector/slot2app/cgfx.py: the 3D banner that ships with mGBA (CGFX, MPL-2.0).
 const VERTEX = 20;
 
 // Linear index, top row first, of every pixel in the order the GPU stores them.

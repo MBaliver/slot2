@@ -62,7 +62,7 @@ def build_one(path, args):
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="vc-injector", description="Turns GBA backups into Virtual Console-style .cia files. "
+        prog="slot2", description="Turns GBA backups into .cia files that boot straight into an mGBA frontend. "
         "Without ROMs, opens the app in the browser.")
     parser.add_argument("roms", nargs="*", type=pathlib.Path, help=".gba files, or .zip files holding one")
     parser.add_argument("--port", type=int, default=8630)

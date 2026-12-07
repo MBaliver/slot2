@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VC Injector</title>
+<title>Slot2</title>
 <style>
 :root{--bg:#e3e7ea;--check:#d6dbdf;--card:#fff;--card2:#eef0f3;--line:#bcc3cc;--text:#3c434e;--soft:#667080;
 --accent:#c9552a;--accent2:#e57a3c;--tab:#6b6f76;--ok:#2d7d46;--bad:#b3261e;--field:#fff}
@@ -76,7 +76,7 @@ dialog::backdrop{background:#0008}dialog h2{margin:0 0 10px;font-size:18px}dialo
 </style>
 </head>
 <body>
-<header><h1>VC Injector</h1><button class="pill" id="consoleButton"><span class="dot" id="dot"></span><span id="consoleText">Looking for the 3DS…</span></button></header>
+<header><h1>Slot2</h1><button class="pill" id="consoleButton"><span class="dot" id="dot"></span><span id="consoleText">Looking for the 3DS…</span></button></header>
 <main>
 <aside>
   <label class="drop"><input type="file" id="files" multiple accept=".gba,.agb,.zip"><b>Add ROMs</b><span>Drop .gba or .zip files here</span></label>
@@ -150,7 +150,7 @@ const KINDS = {boxart: 'Box', title: 'Title screen', snap: 'In-game', logo: 'Log
 const SAVES = {'': 'Automatic', SRAM: 'SRAM', SRAM512: 'SRAM 512K', EEPROM: 'EEPROM', EEPROM512: 'EEPROM 512', FLASH512: 'Flash 512K', FLASH1M: 'Flash 1M', NONE: 'None'};
 
 async function api(path, body, raw) {
-  const r = await fetch(path, body === undefined ? {} : {method: 'POST', headers: {'X-Requested-With': 'vcinject'}, body: raw ? body : JSON.stringify(body)});
+  const r = await fetch(path, body === undefined ? {} : {method: 'POST', headers: {'X-Requested-With': 'slot2'}, body: raw ? body : JSON.stringify(body)});
   const data = await r.json();
   if (!r.ok) throw new Error(data.error || 'Something went wrong');
   return data;

@@ -1,4 +1,4 @@
-// Port of injector/vcinject/art.py: the HOME Menu icon (48x48) and banner (256x128) on a canvas.
+// Port of injector/slot2app/art.py: the HOME Menu icon (48x48) and banner (256x128) on a canvas.
 import { ATLAS, PLATE_H, PLATE_Y, SCREEN_H } from './banner3d.js';
 
 const SPINE = 0.19;  // Width of the "GAME BOY ADVANCE" strip on the left of every box
@@ -113,8 +113,8 @@ export function flatBanner(picture, title, year) {
   ctx.clip();
   rect(ctx, 126, 10, 124, 106, gradient(ctx, 10, 116, '#fff', '#dfe3e8'));
   rect(ctx, 126, 88, 124, 28, gradient(ctx, 88, 116, '#e57a3c', '#c9552a'));
-  write(ctx, 'Virtual Console', 188, 100, font(700, 10), '#fff');
-  write(ctx, 'Game Boy Advance', 188, 111, font(500, 8), '#ffe9dc');
+  write(ctx, 'Game Boy Advance', 188, 100, font(700, 10), '#fff');
+  write(ctx, 'mGBA', 188, 111, font(500, 8), '#ffe9dc');
   ctx.restore();
   ctx.strokeStyle = '#9aa2ad';
   ctx.beginPath();
@@ -142,8 +142,8 @@ export function atlas(picture, title, year) {
   ctx.drawImage(image, Math.round((256 - image.width) / 2), Math.round((SCREEN_H - image.height) / 2));
   rect(ctx, 0, PLATE_Y, 256, PLATE_H, gradient(ctx, PLATE_Y, PLATE_Y + PLATE_H, '#fff', '#cfd4da'));
   rect(ctx, 6, PLATE_Y + 6, 72, PLATE_H - 12, gradient(ctx, PLATE_Y + 6, PLATE_Y + PLATE_H - 6, '#9aa1ab', '#6b727d'), 6);
-  write(ctx, 'Virtual', 42, PLATE_Y + 26, font(700, 15, 'italic'), '#fff');
-  write(ctx, 'Console', 42, PLATE_Y + 43, font(700, 15, 'italic'), '#fff');
+  write(ctx, 'Game Boy', 42, PLATE_Y + 26, font(700, 13, 'italic'), '#fff');
+  write(ctx, 'Advance', 42, PLATE_Y + 43, font(700, 13, 'italic'), '#fff');
   const rows = [...wrap(title, 19, 2), ...(year ? [`Released: ${year}`] : [])], size = rows.length < 3 ? 15 : 13;
   const top = PLATE_Y + PLATE_H / 2 - (rows.length - 1) * (size + 2) / 2 + size * .36;
   rows.forEach((row, i) => write(ctx, row, 168, top + i * (size + 2), font(700, size), '#30353d'));

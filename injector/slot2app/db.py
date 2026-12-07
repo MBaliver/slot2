@@ -23,7 +23,7 @@ _memory = {}
 
 
 def _get(url):
-    headers = {"User-Agent": "vcinject"}
+    headers = {"User-Agent": "slot2"}
     if os.environ.get("GITHUB_TOKEN") and url.startswith("https://api.github.com/"):
         headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
     request = urllib.request.Request(url, headers=headers)

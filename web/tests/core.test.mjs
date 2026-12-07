@@ -57,7 +57,7 @@ test('reads .gba and .zip files', async () => {
 
 test('names match the Python app', () => {
   const names = ['Legend of Zelda, The - A Link (U) [!]', 'Medabots - Rokusho Version (U)', '(U)', 'Pokémon: Édition  ', '  .hidden. ', 'ação', '', 'a'.repeat(120)];
-  const expected = JSON.parse(python('import json,sys\nfrom vcinject import rom\nprint(json.dumps([[rom.clean_title(n),rom.ascii_name(n)] for n in json.load(sys.stdin)]))',
+  const expected = JSON.parse(python('import json,sys\nfrom slot2app import rom\nprint(json.dumps([[rom.clean_title(n),rom.ascii_name(n)] for n in json.load(sys.stdin)]))',
     { input: JSON.stringify(names) }));
   assert.deepEqual(names.map(n => [cleanTitle(n), asciiName(n)]), expected);
 });
@@ -65,7 +65,7 @@ test('names match the Python app', () => {
 test('settings match the Python app', () => {
   const rom = { code: 'ATSE', internal: 'TEST' }, settings = { screen: 2, ffspeed: 0, night: 1 };
   assert.equal(settingsIni(rom, settings, 'FLASH1M', 'abc'),
-    python(`from vcinject import build\nclass R: code="ATSE"\nprint(build.settings_ini(R,${JSON.stringify(settings)},"FLASH1M","abc"),end="")`).toString());
+    python(`from slot2app import build\nclass R: code="ATSE"\nprint(build.settings_ini(R,${JSON.stringify(settings)},"FLASH1M","abc"),end="")`).toString());
   assert.throws(() => settingsIni(rom, { screen: 9 }, '', 'a'));
   assert.equal(crc32(new TextEncoder().encode('123456789')), 0xCBF43926);
 });
@@ -74,14 +74,14 @@ const template = path.join(runtime, 'cia.rsf');
 test('RSF matches the Python app', { skip: has(template) }, () => {
   const rom = { code: 'ATSE', internal: 'TEST' };
   assert.equal(makeRsf(fs.readFileSync(template, 'utf8'), rom, 'A Title', uniqueId(rom, 'x')).replace(/[ \t]+$/gm, ''),
-    python('from vcinject import build\nclass R: code="ATSE";internal="TEST"\nprint(build._rsf(R,"A Title",build.unique_id(R,"x"),"romfs"),end="")').toString().replace(/[ \t]+$/gm, ''));
+    python('from slot2app import build\nclass R: code="ATSE";internal="TEST"\nprint(build._rsf(R,"A Title",build.unique_id(R,"x"),"romfs"),end="")').toString().replace(/[ \t]+$/gm, ''));
 });
 
 const base = path.join(runtime, 'banner.cgfx');
 const atlas = Uint8Array.from({ length: 256 * 256 * 3 }, (_, i) => (i * 7) & 255);
 test('3D banner is byte-identical to the Python app', { skip: has(base) }, () => {
   const model = makeModel(read(base), atlas);
-  const expected = python('import sys\nfrom vcinject import banner3d\nbanner3d._atlas=lambda *a: bytes((i*7)&255 for i in range(196608))\nsys.stdout.buffer.write(banner3d.save(banner3d.make(b"","","")))');
+  const expected = python('import sys\nfrom slot2app import banner3d\nbanner3d._atlas=lambda *a: bytes((i*7)&255 for i in range(196608))\nsys.stdout.buffer.write(banner3d.save(banner3d.make(b"","","")))');
   assert.ok(Buffer.from(saveModel(model)).equals(expected));
   assert.ok(renderModel(model).data.some(value => value));
 });

@@ -76,7 +76,7 @@ def build(rom, spec, pictures, out, progress=lambda text: None):
     title = (spec.get("title") or "").strip() or rom.stem
     publisher = (spec.get("publisher") or "").strip() or "Unknown"
     save_name = ascii_name(spec.get("saveName") or title)
-    with tempfile.TemporaryDirectory(prefix="vcinject-") as folder:
+    with tempfile.TemporaryDirectory(prefix="slot2-") as folder:
         work = pathlib.Path(folder)
         romfs = work / "romfs"
         romfs.mkdir()

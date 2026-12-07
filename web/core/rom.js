@@ -1,4 +1,4 @@
-// Same rules as injector/vcinject/rom.py: save names decide where saves live.
+// Same rules as injector/slot2app/rom.py: save names decide where saves live.
 const MAX_SIZE = 32 * 1024 * 1024;
 const ascii = new TextDecoder('latin1');
 

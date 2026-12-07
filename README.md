@@ -1,14 +1,14 @@
 <div align="center">
 
-# VC Injector — MGBA for New 3DS
+# Slot2 — mGBA for New 3DS
 
-*Turns your GBA backups into HOME Menu titles with a Virtual Console-style touch screen*
+*An mGBA frontend for New 3DS that turns each GBA backup into its own HOME Menu title, with a touch screen panel*
 
 <p>
-  <a href="https://github.com/MBaliver/vc-injector/releases">
-    <img src="https://img.shields.io/github/v/release/MBaliver/vc-injector?include_prereleases&label=Download&style=for-the-badge&color=E57A3C&labelColor=14171C" alt="Download Latest Release">
+  <a href="https://github.com/MBaliver/slot2/releases">
+    <img src="https://img.shields.io/github/v/release/MBaliver/slot2?include_prereleases&label=Download&style=for-the-badge&color=E57A3C&labelColor=14171C" alt="Download Latest Release">
   </a>
-  <a href="https://mbaliver.github.io/vc-injector/">
+  <a href="https://mbaliver.github.io/slot2/">
     <img src="https://img.shields.io/badge/Web-Open-E57A3C?style=for-the-badge&labelColor=14171C" alt="Open the web version">
   </a>
   <img src="https://img.shields.io/badge/Platform-New%203DS%20%2F%202DS%20XL-2A3038?style=for-the-badge&labelColor=14171C" alt="New 3DS Only">
@@ -27,7 +27,7 @@
 <br>
 
 <a href="#screenshots">
-  <img src="docs/screenshots/hero-showcase.png" alt="VC Injector on New 3DS — pause menu, in-game touch controls and restore points" width="100%">
+  <img src="docs/screenshots/hero-showcase.png" alt="Slot2 on New 3DS — pause menu, in-game touch controls and restore points" width="100%">
 </a>
 
 <p>
@@ -46,9 +46,9 @@
 
 ---
 
-VC Injector takes a Game Boy Advance backup and builds a **`.cia`** with its own icon, banner and settings. The title boots straight into the game on a customized [mGBA](https://github.com/mgba-emu/mgba), and the lower screen becomes a touch panel with **fast forward, four restore point slots and options**.
+Slot2 takes a Game Boy Advance backup and builds a **`.cia`** with its own icon, banner and settings. The title boots straight into the game on a customized [mGBA](https://github.com/mgba-emu/mgba), and the lower screen becomes a touch panel with **fast forward, four restore point slots and options**.
 
-There are two ways to use it. The [**web version**](https://mbaliver.github.io/vc-injector/) needs no installation: it identifies the ROM, finds the artwork and builds the `.cia` inside the browser. The **Linux app** does the same and also installs on the 3DS over Wi-Fi through [3dsDL](https://github.com/ankushKun/3dsDL). **No games are included, and your ROMs are never uploaded: they only go to your 3DS.**
+There are two ways to use it. The [**web version**](https://mbaliver.github.io/slot2/) needs no installation: it identifies the ROM, finds the artwork and builds the `.cia` inside the browser. The **Linux app** does the same and also installs on the 3DS over Wi-Fi through [3dsDL](https://github.com/ankushKun/3dsDL). **No games are included, and your ROMs are never uploaded: they only go to your 3DS.**
 
 > [!IMPORTANT]
 > **Known freeze on real hardware.** The first title tried on a real console started and played, then froze it completely, and the console had to be powered off by force. The cause is still unknown. Until it is found, expect freezes, save inside the game often and try one title first. The 3D banner has not been ruled out: the **Flat** banner avoids it. Everything else was tested only in the Azahar emulator.
@@ -235,7 +235,7 @@ There are two ways to use it. The [**web version**](https://mbaliver.github.io/v
 
 ### In the browser
 
-1. Open [**mbaliver.github.io/vc-injector**](https://mbaliver.github.io/vc-injector/) and drop your ROMs on the page.
+1. Open [**mbaliver.github.io/slot2**](https://mbaliver.github.io/slot2/) and drop your ROMs on the page.
 2. Check title, artwork and settings, then choose **Build .CIA**.
 3. **Open 3dsDL** takes you to the page of your 3DS, where the file can be sent and installed. **3DS address** changes where it points. Or copy the file to the SD card and install it with any title manager.
 
@@ -243,10 +243,10 @@ A title built here and one built by the app share the same Title ID and saves, a
 
 ### Linux app, with install over Wi-Fi
 
-1. Download **`vc-injector-linux-x86_64.zip`** from the [**Releases**](https://github.com/MBaliver/vc-injector/releases) page and extract it.
+1. Download **`slot2-linux-x86_64.zip`** from the [**Releases**](https://github.com/MBaliver/slot2/releases) page and extract it.
 2. Run it. The injector opens in your browser:
    ```bash
-   ./vc-injector/vc-injector
+   ./slot2/slot2
    ```
 3. Drop your ROMs on the page. Check title, artwork and settings.
 4. Choose one:
@@ -257,10 +257,10 @@ A title built here and one built by the app share the same Title ID and saves, a
 <summary><strong>Command line</strong></summary>
 
 ```bash
-./vc-injector game.gba                          # build the .cia in this folder
-./vc-injector --install --host 3ds.local *.gba  # build, send and install
-./vc-injector --banner flat --night 1 game.gba  # options of the title
-./vc-injector --help                            # everything else
+./slot2 game.gba                          # build the .cia in this folder
+./slot2 --install --host 3ds.local *.gba  # build, send and install
+./slot2 --banner flat --night 1 game.gba  # options of the title
+./slot2 --help                            # everything else
 ```
 
 </details>
@@ -291,9 +291,9 @@ A title built here and one built by the app share the same Title ID and saves, a
 ```bash
 # dkp-pacman (or pacman, on Arch)
 sudo dkp-pacman -S 3ds-dev 3ds-zlib 3ds-libpng
-git clone https://github.com/MBaliver/vc-injector.git && cd vc-injector
+git clone https://github.com/MBaliver/slot2.git && cd slot2
 emulator/build.sh          # fetches mGBA, applies the patch, builds, fills injector/runtime
-injector/vc-injector       # runs from the repository
+injector/slot2       # runs from the repository
 tools/package.sh           # release files in dist/
 
 tools/build-wasm.sh        # makerom and bannertool as WebAssembly (fetches Emscripten)
@@ -326,7 +326,7 @@ Say which release you used, or that it was the web version and which browser, th
 - **Emulator and 3D console model:** [**mGBA**](https://mgba.io) by Jeffrey Pfau and contributors.
 - **Data and artwork:** [libretro-database](https://github.com/libretro/libretro-database) and [libretro-thumbnails](https://github.com/libretro-thumbnails), downloaded when needed and not included here. The web version serves a reduced copy of the data (CC BY-SA 4.0).
 - **Tools:** [makerom](https://github.com/3DSGuy/Project_CTR), [bannertool](https://github.com/Epicpkmn11/bannertool), [3dsDL](https://github.com/ankushKun/3dsDL) (used only through its Wi-Fi interface). Icons from [Lucide](https://lucide.dev), web font [Inter](https://rsms.me/inter).
-- **Disclaimer:** Non-commercial fan project, not made, endorsed or supported by Nintendo. *Game Boy Advance*, *Nintendo 3DS* and *Virtual Console* are trademarks of Nintendo. No games, saves or commercial artwork are included. Use backups of games you own.
+- **Disclaimer:** Non-commercial fan project, not made, endorsed or supported by Nintendo. *Game Boy Advance* and *Nintendo 3DS* are trademarks of Nintendo. No games, saves or commercial artwork are included. Use backups of games you own.
 - **License:** [MPL-2.0](LICENSE). The test driver `devcmd` is GPL-3.0, and so is the built emulator that contains it. Details in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ### AI Disclosure
