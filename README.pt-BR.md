@@ -222,10 +222,11 @@ Há dois jeitos de usar. A [**versão web**](https://mbaliver.github.io/slot2/) 
 ## Requisitos
 
 > [!IMPORTANT]
-> **Exclusivo para New Nintendo 3DS / New 3DS XL / New 2DS XL**, com Custom Firmware (**Luma3DS**).
+> **Exclusivo para New Nintendo 3DS / New 3DS XL / New 2DS XL**, com Custom Firmware (**Luma3DS**). Os `.cia` não funcionam em um 3DS, 3DS XL ou 2DS originais.
 
 - **Seus próprios backups de GBA** (`.gba`, ou `.zip` com um dentro).
 - **Versão web:** um navegador recente no computador. Testada no Firefox.
+- **Windows e macOS:** use a [**versão web**](https://mbaliver.github.io/slot2/). O app existe só para Linux; não há app para Windows nem macOS.
 - **App para Linux:** PC **Linux x86_64** com **Python 3.11+**, `ffmpeg` e `rsvg-convert` (pacote `librsvg` ou `librsvg2-bin`), e glibc 2.38 ou mais nova (Ubuntu 24.04, Debian 13, Fedora 39). Outros sistemas não foram testados.
 - Opcional, para instalar por Wi-Fi: [**3dsDL**](https://github.com/ankushKun/3dsDL) no 3DS.
 

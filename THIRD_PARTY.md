@@ -15,7 +15,9 @@
 | [libretro-database](https://github.com/libretro/libretro-database) | Downloaded when used; the web page serves a reduced copy made by `tools/make-data.py` | CC-BY-SA-4.0 |
 | [libretro-thumbnails](https://github.com/libretro-thumbnails) | Downloaded when used | Artwork belongs to its owners |
 
-The built emulator (`vc.elf`) contains `devcmd`, so as a whole it is distributed under GPL-3.0. mGBA's own files stay under MPL-2.0. The complete source is this repository.
+The built emulator (`vc.elf`) contains `devcmd`, so as a whole it is distributed under GPL-3.0. mGBA's own files stay under MPL-2.0.
+
+The complete source is at <https://github.com/MBaliver/slot2>. The changes to mGBA are in [`emulator/mgba-vc.patch`](https://github.com/MBaliver/slot2/blob/master/emulator/mgba-vc.patch); `emulator/build.sh` fetches mGBA commit `134f589`, applies the patch and builds the emulator.
 
 makerom contains BLZ, so its binaries, native and WebAssembly, are covered by GPL-3.0 as a whole. The exact commits and the build of the WebAssembly versions are in `tools/build-wasm.sh`; the native ones are the official releases, pinned in `tools/fetch-3ds-tools.sh`.
 
