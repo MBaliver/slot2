@@ -1081,10 +1081,10 @@ index 0000000..11e0f80
 +};
 diff --git a/src/platform/3ds/vc-ui.c b/src/platform/3ds/vc-ui.c
 new file mode 100644
-index 0000000..f5ba240
+index 0000000..030ee2b
 --- /dev/null
 +++ b/src/platform/3ds/vc-ui.c
-@@ -0,0 +1,1917 @@
+@@ -0,0 +1,1999 @@
 +/* VC-style bottom screen UI for single-game forwarders.
 + *
 + * Screens: in-game controls (fast forward, quick save/load, slot picker),
@@ -1396,6 +1396,15 @@ index 0000000..f5ba240
 +
 +	int wakeFrames;
 +	bool backlightOn;
++	// The bottom backlight was forced on for a suspend; Hide comes back on restore
++	bool hideAfterRestore;
++	bool aptHooked;
++	aptHookCookie aptCookie;
++	// sdmc:/mgba/vc_trace present: events go to sdmc:/mGBA/vc_trace.txt
++	bool trace;
++	u64 traceStart;
++	unsigned frames;
++	bool traceFirstFrame;
 +} vc;
 +
 +// ---------------------------------------------------------------------------
@@ -2314,16 +2323,70 @@ index 0000000..f5ba240
 +	_applySettings();
 +}
 +
++static void _trace(const char* format, ...) {
++	if (!vc.trace) {
++		return;
++	}
++	FILE* f = fopen("sdmc:/mGBA/vc_trace.txt", "a");
++	if (!f) {
++		return;
++	}
++	fprintf(f, "%8llu ", (unsigned long long) (osGetTime() - vc.traceStart));
++	va_list args;
++	va_start(args, format);
++	vfprintf(f, format, args);
++	va_end(args);
++	fputc('\n', f);
++	fclose(f);
++}
++
 +static void _setBacklight(bool on) {
 +	if (!vc.lcdInit || on == vc.backlightOn) {
 +		return;
 +	}
++	Result res;
 +	if (on) {
-+		GSPLCD_PowerOnBacklight(GSPLCD_SCREEN_BOTTOM);
++		res = GSPLCD_PowerOnBacklight(GSPLCD_SCREEN_BOTTOM);
 +	} else {
-+		GSPLCD_PowerOffBacklight(GSPLCD_SCREEN_BOTTOM);
++		res = GSPLCD_PowerOffBacklight(GSPLCD_SCREEN_BOTTOM);
 +	}
 +	vc.backlightOn = on;
++	_trace("backlight %s res=%08lx", on ? "on" : "off", (unsigned long) res);
++}
++
++// The backlight is a system setting: it stays off after HOME or a sleep, so the
++// HOME Menu would be left with a black bottom screen. Put it back before the
++// system takes over, and hide again when the game returns.
++static void _aptHook(APT_HookType hook, void* param) {
++	UNUSED(param);
++	static const char* const names[] = { "SUSPEND", "RESTORE", "SLEEP", "WAKEUP", "EXIT" };
++	_trace("apt %s frame=%u backlightOn=%i hideAfterRestore=%i", hook < APTHOOK_COUNT ? names[hook] : "?", vc.frames, vc.backlightOn, vc.hideAfterRestore);
++	switch (hook) {
++	case APTHOOK_ONSUSPEND:
++	case APTHOOK_ONSLEEP:
++	case APTHOOK_ONEXIT:
++		if (vc.dirty) {
++			_saveSettings();
++		}
++		if (vc.lcdInit && !vc.backlightOn) {
++			Result res = GSPLCD_PowerOnBacklight(GSPLCD_SCREEN_BOTH);
++			vc.backlightOn = true;
++			vc.hideAfterRestore = hook != APTHOOK_ONEXIT;
++			_trace("backlight forced on res=%08lx", (unsigned long) res);
++		}
++		break;
++	case APTHOOK_ONRESTORE:
++	case APTHOOK_ONWAKEUP:
++		vc.traceFirstFrame = true;
++		if (vc.hideAfterRestore) {
++			// Show the panel for a moment; the usual rule in _overlayInput hides it again
++			vc.hideAfterRestore = false;
++			vc.wakeFrames = WAKE_FRAMES;
++		}
++		break;
++	default:
++		break;
++	}
 +}
 +
 +// ---------------------------------------------------------------------------
@@ -2812,6 +2875,11 @@ index 0000000..f5ba240
 +// ---------------------------------------------------------------------------
 +static int _overlayInput(struct mGUIRunner* runner, int* speed) {
 +	UNUSED(runner);
++	++vc.frames;
++	if (vc.traceFirstFrame) {
++		vc.traceFirstFrame = false;
++		_trace("first game frame after restore frame=%u", vc.frames);
++	}
 +	u32 held = hidKeysHeld();
 +	u32 down = held & ~vc.prevHeld;
 +	vc.prevHeld = held;
@@ -2960,6 +3028,15 @@ index 0000000..f5ba240
 +	vc.backlightOn = true;
 +	_loadSettings();
 +	devcmd_init(access("sdmc:/mgba/vc_devcmd", F_OK) == 0, NULL);
++	vc.trace = access("sdmc:/mgba/vc_trace", F_OK) == 0;
++	if (vc.trace) {
++		vc.traceStart = osGetTime();
++		remove("sdmc:/mGBA/vc_trace_old.txt");
++		rename("sdmc:/mGBA/vc_trace.txt", "sdmc:/mGBA/vc_trace_old.txt");
++		_trace("start lcd=%i backlight=%i", vc.lcdInit, vc.backlightOn);
++	}
++	aptHook(&vc.aptCookie, _aptHook, NULL);
++	vc.aptHooked = true;
 +
 +	runner->overlayInput = _overlayInput;
 +	runner->drawOverlay = _drawOverlay;
@@ -2986,8 +3063,13 @@ index 0000000..f5ba240
 +	}
 +	_saveSettings();
 +	_setBacklight(true);
++	if (vc.aptHooked) {
++		aptUnhook(&vc.aptCookie);
++	}
++	_trace("clean exit");
 +	if (vc.lcdInit) {
 +		gspLcdExit();
++		vc.lcdInit = false;
 +	}
 +	int i;
 +	for (i = 0; i < NUM_SLOTS; ++i) {
